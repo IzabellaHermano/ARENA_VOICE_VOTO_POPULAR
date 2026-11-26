@@ -5,7 +5,7 @@ import { useAdminEvent } from '@/contexts/AdminEventContext';
 import { EventService, EventSummary, EventHistoryCheck } from '@/services/eventService';
 import { EventBannerUpload } from '@/components/admin/EventBannerUpload';
 import { ArenaLogo } from '@/components/branding';
-import { handleUserError } from '@/utils/errorHandler';
+import { handleUserError, logTechnicalError } from '@/utils/errorHandler';
 import {
   Calendar,
   Trophy,
@@ -73,8 +73,7 @@ export const AdminEventsPage: React.FC = () => {
       },
       (err) => {
         setIsLoading(false);
-        console.error('Erro ao subscrever lista de eventos:', err);
-        setErrorMessage(`Falha na sincronização de eventos: ${err.message}`);
+        setErrorMessage(handleUserError(err, { operation: 'Sincronização de Eventos' }));
       },
       adminUser?.uid ? { userId: adminUser.uid, role: role || undefined } : undefined
     );
@@ -121,7 +120,7 @@ export const AdminEventsPage: React.FC = () => {
 
   const openDeleteModal = async (ev: EventSummary) => {
     if (!isSuperadmin) {
-      setErrorMessage('Operação restrita: Apenas o Superadministrador pode excluir eventos.');
+      setErrorMessage('Você não possui autorização para realizar esta ação.');
       return;
     }
     setEventToDelete(ev);
@@ -132,7 +131,7 @@ export const AdminEventsPage: React.FC = () => {
       const history = await EventService.checkEventHistory(ev.id || '');
       setDeleteHistoryCheck(history);
     } catch (err: any) {
-      console.error('Erro ao verificar histórico do evento:', err);
+      setErrorMessage(handleUserError(err, { operation: 'Verificação de Histórico', eventId: ev.id }));
     } finally {
       setIsCheckingHistory(false);
     }
@@ -151,17 +150,20 @@ export const AdminEventsPage: React.FC = () => {
     setIsDeleting(true);
     setErrorMessage(null);
     try {
-      await EventService.deleteEvent(eventToDelete.id);
+      const result = await EventService.deleteEvent(eventToDelete.id);
       setEvents((prev) => prev.filter((e) => e.id !== eventToDelete.id));
       if (currentEventId === eventToDelete.id) {
         clearSelectedEvent();
       }
-      setSuccessMessage(`Evento "${eventToDelete.name}" excluído com sucesso!`);
+      if (result.alreadyDeleted) {
+        setSuccessMessage('O evento não constava mais no sistema e foi removido da sua lista.');
+      } else {
+        setSuccessMessage('Evento excluído com sucesso!');
+      }
       closeDeleteModal();
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
-      console.error('Erro ao excluir evento:', err);
-      setErrorMessage(err.message || 'Falha ao excluir evento.');
+      setErrorMessage(handleUserError(err, { operation: 'Exclusão de Evento', eventId: eventToDelete.id }));
     } finally {
       setIsDeleting(false);
     }
@@ -173,16 +175,26 @@ export const AdminEventsPage: React.FC = () => {
     setIsDeleting(true);
     setErrorMessage(null);
     try {
+      if (deleteHistoryCheck && deleteHistoryCheck.exists === false) {
+        setEvents((prev) => prev.filter((e) => e.id !== eventToDelete.id));
+        if (currentEventId === eventToDelete.id) {
+          clearSelectedEvent();
+        }
+        setSuccessMessage('O evento não constava mais no sistema e foi removido da sua lista.');
+        closeDeleteModal();
+        setTimeout(() => setSuccessMessage(null), 4000);
+        return;
+      }
+
       const updated = await EventService.archiveEvent(eventToDelete.id);
       setEvents((prev) =>
         prev.map((e) => (e.id === updated.id ? { ...e, ...updated, status: 'finished' } : e))
       );
-      setSuccessMessage(`Evento "${eventToDelete.name}" arquivado/finalizado com sucesso!`);
+      setSuccessMessage('Evento arquivado com sucesso!');
       closeDeleteModal();
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
-      console.error('Erro ao arquivar evento:', err);
-      setErrorMessage(err.message || 'Falha ao arquivar evento.');
+      setErrorMessage(handleUserError(err, { operation: 'Arquivar Evento', eventId: eventToDelete.id }));
     } finally {
       setIsDeleting(false);
     }
@@ -200,7 +212,7 @@ export const AdminEventsPage: React.FC = () => {
 
     try {
       if (editingEvent?.id) {
-        // Atualiza evento existente no Supabase
+        // Atualiza evento existente
         const updated = await EventService.updateEvent(editingEvent.id, {
           name: formName.trim(),
           subtitle: formSubtitle.trim(),
@@ -216,9 +228,9 @@ export const AdminEventsPage: React.FC = () => {
               : e
           )
         );
-        setSuccessMessage(`Evento "${formName}" atualizado com sucesso!`);
+        setSuccessMessage('Evento atualizado com sucesso!');
       } else {
-        // Cria novo evento no Supabase
+        // Cria novo evento
         const created = await EventService.createEvent({
           name: formName.trim(),
           subtitle: formSubtitle.trim(),
@@ -227,32 +239,34 @@ export const AdminEventsPage: React.FC = () => {
           bannerUrl: formBannerUrl.trim(),
           status: formStatus,
         });
-        // Atualiza o estado local imediatamente (aparece na listagem sem reload)
         const summaryItem: EventSummary = {
           ...created,
           projectsCount: 0,
         };
         setEvents((prev) => [summaryItem, ...prev.filter((e) => e.id !== created.id)]);
-        setSuccessMessage(`Novo evento "${formName}" criado com sucesso!`);
+        setSuccessMessage('Evento criado com sucesso!');
       }
 
       closeModal();
       setTimeout(() => setSuccessMessage(null), 4000);
 
-      // Re-sincroniza a lista completa via consulta direta
       try {
         const freshList = await EventService.listEvents(
           adminUser?.uid ? { userId: adminUser.uid, role: role || undefined } : undefined
         );
-        if (freshList && freshList.length > 0) {
+        if (freshList) {
           setEvents(freshList);
         }
       } catch (refreshErr) {
-        console.warn('Re-sincronização de eventos após salvar:', refreshErr);
+        logTechnicalError(refreshErr, { operation: 'Re-sincronização de eventos após salvar' });
       }
     } catch (err: any) {
-      console.error('Erro ao salvar evento:', err);
-      setErrorMessage(err.message || 'Falha ao salvar evento.');
+      setErrorMessage(
+        handleUserError(err, {
+          operation: editingEvent?.id ? 'Atualização de Evento' : 'Criação de Evento',
+          eventId: editingEvent?.id,
+        })
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -374,7 +388,7 @@ export const AdminEventsPage: React.FC = () => {
       {isLoading ? (
         <div className="py-20 text-center space-y-3">
           <div className="w-12 h-12 rounded-full border-4 border-arena-red border-t-transparent animate-spin mx-auto" />
-          <p className="text-xs text-gray-400 font-mono">Carregando eventos autorizados via Supabase...</p>
+          <p className="text-xs text-gray-400 font-mono">Carregando informações...</p>
         </div>
       ) : events.length === 0 ? (
         <div className="py-16 text-center space-y-4 bg-arena-card border border-arena-border rounded-3xl p-8">
@@ -677,7 +691,7 @@ export const AdminEventsPage: React.FC = () => {
               <div className="py-6 text-center space-y-2">
                 <Loader2 className="w-6 h-6 animate-spin text-arena-red mx-auto" />
                 <p className="text-xs text-gray-400 font-mono">
-                  Verificando integridade e histórico de votos no Supabase...
+                  Verificando informações vinculadas ao evento...
                 </p>
               </div>
             ) : deleteHistoryCheck?.hasHistory ? (
@@ -739,10 +753,18 @@ export const AdminEventsPage: React.FC = () => {
                 <div className="p-4 rounded-2xl bg-arena-red/10 border border-arena-red/40 text-arena-red space-y-2">
                   <div className="flex items-center gap-2 font-black text-sm">
                     <AlertTriangle className="w-5 h-5 shrink-0" />
-                    <span>Confirmação de Exclusão Definitiva</span>
+                    <span>
+                      {deleteHistoryCheck?.exists === false
+                        ? 'Evento Não Localizado no Banco de Dados'
+                        : 'Confirmação de Exclusão Definitiva'}
+                    </span>
                   </div>
                   <p className="text-xs text-gray-300 leading-relaxed">
-                    Tem certeza de que deseja excluir permanentemente o evento <strong className="text-white">"{eventToDelete.name}"</strong>?
+                    {deleteHistoryCheck?.exists === false ? (
+                      <>Este evento não consta mais no banco de dados. Confirme para removê-lo da sua listagem.</>
+                    ) : (
+                      <>Tem certeza de que deseja excluir permanentemente o evento <strong className="text-white">"{eventToDelete.name}"</strong>?</>
+                    )}
                   </p>
                   <p className="text-[11px] text-gray-400">
                     {deleteHistoryCheck?.summary || 'Esta operação apagará o evento e suas configurações associadas. A ação é irreversível.'}
@@ -765,8 +787,18 @@ export const AdminEventsPage: React.FC = () => {
                     disabled={isDeleting}
                     className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-arena-red to-[#B3050F] hover:from-[#FF1E27] hover:to-arena-red text-white text-xs font-black uppercase tracking-wider shadow-neon-glow transition-all flex items-center gap-2"
                   >
-                    {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                    <span>{isDeleting ? 'Excluindo...' : 'Sim, Excluir Evento'}</span>
+                    {isDeleting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isDeleting
+                        ? 'Processando...'
+                        : deleteHistoryCheck?.exists === false
+                        ? 'Remover da Tela'
+                        : 'Sim, Excluir Evento'}
+                    </span>
                   </button>
                 </div>
               </div>

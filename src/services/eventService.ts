@@ -7,9 +7,8 @@ import {
   generateDeterministicVoteId,
 } from '@/types';
 import { calculateApprovalStats, ApprovalStats } from '@/utils/approvalCalculator';
-import { AdminMockService } from './adminMockService';
 import { QuestionService } from './questionService';
-import { logTechnicalError, formatUserErrorMessage, handleUserError } from '@/utils/errorHandler';
+import { logTechnicalError, formatUserErrorMessage } from '@/utils/errorHandler';
 
 export type { ApprovalStats };
 
@@ -531,7 +530,7 @@ export const EventService = {
     if (!eventId) throw new Error('ID do evento é obrigatório.');
 
     // 1. Verifica se o evento realmente existe no banco de dados
-    const { data: currentEv, error: checkError } = await supabase
+    const { data: currentEv } = await supabase
       .from('events')
       .select('id, description')
       .eq('id', eventId)
@@ -726,7 +725,7 @@ export const EventService = {
     }
 
     // 0. Verifica primeiro se o evento realmente existe no banco de dados
-    const { data: existingEvent, error: findError } = await supabase
+    const { data: existingEvent } = await supabase
       .from('events')
       .select('id, name')
       .eq('id', eventId)
@@ -967,17 +966,7 @@ export const EventService = {
     eventId?: string | null
   ): Unsubscribe {
     if (!isSupabaseConfigured) {
-      const mockRound = AdminMockService.getRound();
-      onUpdate({
-        id: roundId || 'round_mock_projeto01',
-        eventId: eventId || DEFAULT_EVENT_ID,
-        projectId: mockRound.projetoAtualId,
-        status: mockRound.status === 'aberta' ? 'open' : mockRound.status === 'encerrada' ? 'closed' : 'waiting',
-        startedAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-        endedAt: null,
-        createdAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-        updatedAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-      });
+      onUpdate(null);
       return () => {};
     }
 
@@ -1181,20 +1170,7 @@ export const EventService = {
     }
 
     if (!isSupabaseConfigured) {
-      const p = AdminMockService.getProjects().find((proj) => proj.id === projectId);
-      if (p) {
-        onUpdate({
-          id: p.id,
-          eventId: DEFAULT_EVENT_ID,
-          name: p.nome,
-          description: p.descricao || '',
-          bannerUrl: p.bannerUrl || '',
-          order: p.ordem,
-          active: p.ativo,
-          createdAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-          updatedAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-        });
-      }
+      onUpdate(null);
       return () => {};
     }
 
@@ -1265,18 +1241,7 @@ export const EventService = {
     onError?: (err: Error) => void
   ): Unsubscribe {
     if (!isSupabaseConfigured) {
-      const mockList = AdminMockService.getProjects().map((p) => ({
-        id: p.id,
-        eventId,
-        name: p.nome,
-        description: p.descricao || '',
-        bannerUrl: p.bannerUrl || '',
-        order: p.ordem,
-        active: p.ativo,
-        createdAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-        updatedAt: { seconds: Date.now() / 1000, nanoseconds: 0 } as any,
-      }));
-      onUpdate(mockList);
+      onUpdate([]);
       return () => {};
     }
 
@@ -1531,9 +1496,6 @@ export const EventService = {
       if (error) throw new Error(error.message);
       return;
     }
-
-    const currentConfig = AdminMockService.getEventConfig();
-    AdminMockService.saveEventConfig({ ...currentConfig, exibirTelaoTempoReal: published });
   },
 
   /**
@@ -1606,14 +1568,7 @@ export const EventService = {
       return data as { success: boolean; round_id: string; project_id: string };
     }
 
-    // Fallback local caso Supabase não esteja configurado
-    AdminMockService.saveRound({
-      projetoAtualId: projectId,
-      status: 'aberta',
-      inicio: new Date().toISOString(),
-      totalVotos: 0,
-    });
-    return { success: true, round_id: `round_mock_${projectId}`, project_id: projectId };
+    throw new Error('Serviço de banco de dados não configurado.');
   },
 
   /**
@@ -1630,14 +1585,7 @@ export const EventService = {
       return data as { success: boolean; round_id: string };
     }
 
-    // Fallback local
-    const current = AdminMockService.getRound();
-    AdminMockService.saveRound({
-      ...current,
-      status: 'encerrada',
-      fim: new Date().toISOString(),
-    });
-    return { success: true, round_id: roundId || 'mock_round' };
+    throw new Error('Serviço de banco de dados não configurado.');
   },
 
   /**
@@ -1655,22 +1603,7 @@ export const EventService = {
       return data as { success: boolean; project_id: string };
     }
 
-    // Fallback local
-    const projects = AdminMockService.getProjects();
-    const currentRound = AdminMockService.getRound();
-    const currentIndex = projects.findIndex((p) => p.id === currentRound.projetoAtualId);
-    const nextIndex = (currentIndex + 1) % projects.length;
-    const nextProj = projects[nextIndex];
-
-    AdminMockService.saveRound({
-      projetoAtualId: nextProj.id,
-      status: 'aguardando',
-      inicio: undefined,
-      fim: undefined,
-      totalVotos: 0,
-    });
-
-    return { success: true, project_id: nextProj.id, status: 'waiting' };
+    throw new Error('Serviço de banco de dados não configurado.');
   },
 
   /**

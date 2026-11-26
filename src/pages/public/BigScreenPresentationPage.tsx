@@ -613,7 +613,7 @@ export const BigScreenPresentationPage: React.FC = () => {
                       {roundVotesCount}
                     </div>
                     <span className="text-[9px] text-gray-500 font-medium">
-                      Auditados via Supabase
+                      Auditados em tempo real
                     </span>
                   </div>
 

@@ -7,6 +7,7 @@ import { EventDocument, ProjectDocument, RoundDocument } from '@/types';
 import { EventQuestion } from '@/types/supabase';
 import { VotingContext, VotingContextType } from './VotingContext';
 import { AdminEventContext } from './AdminEventContext';
+import { handleUserError } from '@/utils/errorHandler';
 
 export interface VotingProviderProps {
   children: React.ReactNode;
@@ -382,17 +383,18 @@ export const VotingProvider: React.FC<VotingProviderProps> = ({ children }) => {
           navigate('/confirmacao');
         }
       } catch (err: unknown) {
-        console.error('Falha no envio do voto:', err);
-        const errorMsg =
-          err instanceof Error
-            ? err.message
-            : 'Falha ao registrar seu voto no servidor. Verifique sua conexão.';
-        setErrorMessage(errorMsg);
+        setErrorMessage(
+          handleUserError(err, {
+            operation: 'Registro de Voto',
+            eventId: targetEventId,
+            projectId: activeProjectId,
+          })
+        );
       } finally {
         setIsSubmitting(false);
       }
     },
-    [voterUid, currentRound, activeProjectId, event?.id, event?.currentRoundId, location.pathname, navigate]
+    [voterUid, currentRound, activeProjectId, activeEventId, event?.id, event?.currentRoundId, location.pathname, navigate]
   );
 
   const clearError = useCallback(() => setErrorMessage(null), []);

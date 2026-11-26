@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { EventQuestion } from '@/types/supabase';
 import { QuestionService, CreateQuestionPayload, UpdateQuestionPayload } from '@/services/questionService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
+import { handleUserError } from '@/utils/errorHandler';
 import {
   HelpCircle,
   Plus,
@@ -66,7 +67,7 @@ export const AdminQuestionsPage: React.FC = () => {
       const list = await QuestionService.listQuestions(currentEventId, true);
       setQuestions(list);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Falha ao carregar perguntas do evento.');
+      setErrorMessage(handleUserError(err, { operation: 'Carregar Critérios', eventId: currentEventId }));
     } finally {
       setIsLoading(false);
     }
@@ -150,7 +151,7 @@ export const AdminQuestionsPage: React.FC = () => {
       setIsModalOpen(false);
       await loadQuestions();
     } catch (err: any) {
-      setErrorMessage(err.message || 'Falha ao salvar critério.');
+      setErrorMessage(handleUserError(err, { operation: 'Salvar Critério', eventId: currentEventId }));
     } finally {
       setIsSubmitting(false);
     }
@@ -172,7 +173,7 @@ export const AdminQuestionsPage: React.FC = () => {
         `Critério "${q.title}" ${nextActive ? 'ativado' : 'desativado'} para votações.`
       );
     } catch (err: any) {
-      setErrorMessage(err.message || 'Falha ao alterar status da pergunta.');
+      setErrorMessage(handleUserError(err, { operation: 'Alterar Status do Critério', eventId: currentEventId }));
     }
   };
 
@@ -233,7 +234,7 @@ export const AdminQuestionsPage: React.FC = () => {
       setDeleteModal({ isOpen: false, question: null, isDeleting: false });
       await loadQuestions();
     } catch (err: any) {
-      setErrorMessage(err.message || 'Falha ao excluir pergunta.');
+      setErrorMessage(handleUserError(err, { operation: 'Excluir Critério', eventId: currentEventId }));
       setDeleteModal({ isOpen: false, question: null, isDeleting: false });
     }
   };

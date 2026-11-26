@@ -4,6 +4,7 @@ import { Project, RoundStatus as RoundStatusType, RoundDocument, ResultDocument,
 import { EventService } from '@/services/eventService';
 import { SettingsService } from '@/services/settingsService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
+import { handleUserError } from '@/utils/errorHandler';
 import {
   RoundStatus,
   RoundTimer,
@@ -292,8 +293,7 @@ export const AdminRoundPage: React.FC = () => {
       setSuccessMessage('Votação encerrada com sucesso!');
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: any) {
-      console.error('Falha ao encerrar rodada:', err);
-      setErrorMessage(err.message || 'Falha ao encerrar avaliação.');
+      setErrorMessage(handleUserError(err, { operation: 'Encerrar Avaliação', eventId: activeEventId }));
     } finally {
       setIsLoadingAction(false);
     }
@@ -315,8 +315,7 @@ export const AdminRoundPage: React.FC = () => {
       setSuccessMessage(`Avaliação liberada com sucesso (${roundDurationInput}s)! Telão e celulares atualizados.`);
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: any) {
-      console.error('Falha ao abrir rodada:', err);
-      setErrorMessage(err.message || 'Falha ao liberar avaliação.');
+      setErrorMessage(handleUserError(err, { operation: 'Liberar Avaliação', eventId: activeEventId, projectId: targetProjId }));
     } finally {
       setIsLoadingAction(false);
     }
@@ -341,8 +340,7 @@ export const AdminRoundPage: React.FC = () => {
       setSuccessMessage(`Próximo projeto preparado: ${nextProject.nome}. Pronto para liberar.`);
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: any) {
-      console.error('Falha ao preparar próximo projeto no Supabase:', err);
-      setErrorMessage(err.message || 'Falha ao preparar próximo projeto.');
+      setErrorMessage(handleUserError(err, { operation: 'Preparar Próximo Projeto', eventId: activeEventId, projectId: nextProject.id }));
     } finally {
       setIsLoadingAction(false);
     }
@@ -358,8 +356,7 @@ export const AdminRoundPage: React.FC = () => {
       setSuccessMessage('Resultado oficial publicado no Telão! Pódio revelado com sucesso.');
       setTimeout(() => setSuccessMessage(null), 5000);
     } catch (err: any) {
-      console.error('Falha ao publicar resultados:', err);
-      setErrorMessage(err.message || 'Falha ao publicar resultados oficiais.');
+      setErrorMessage(handleUserError(err, { operation: 'Publicar Resultados', eventId: activeEventId }));
     } finally {
       setIsLoadingAction(false);
     }

@@ -4,6 +4,7 @@ import { Project } from '@/types';
 import { EventService, ProjectHistoryCheck } from '@/services/eventService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
 import { ProjectCard, ProjectForm, AdminActionButton } from '@/components/admin';
+import { handleUserError } from '@/utils/errorHandler';
 import {
   Play,
   Plus,
@@ -142,9 +143,7 @@ export const AdminProjectsPage: React.FC = () => {
         `Projeto "${project.nome}" ${nextActive ? 'ativado' : 'desativado'} com sucesso.`
       );
     } catch (err: unknown) {
-      console.error('Erro ao alternar status do projeto:', err);
-      const msg = err instanceof Error ? err.message : 'Falha ao alterar status do projeto.';
-      setErrorMessage(msg);
+      setErrorMessage(handleUserError(err, { operation: 'Alternar Status do Projeto', eventId: activeEventId, projectId: project.id }));
     }
   };
 
@@ -162,9 +161,9 @@ export const AdminProjectsPage: React.FC = () => {
           order: data.ordem,
           active: data.ativo,
         });
-        setSuccessMessage(`Projeto "${data.nome}" atualizado com sucesso.`);
+        setSuccessMessage(`Projeto atualizado com sucesso.`);
       } else {
-        // Criação de novo projeto oficial no Supabase para o evento ativo
+        // Criação de novo projeto oficial para o evento ativo
         await EventService.createProject({
           eventId: activeEventId,
           name: data.nome || '',
@@ -174,20 +173,19 @@ export const AdminProjectsPage: React.FC = () => {
           order: data.ordem,
           active: data.ativo ?? true,
         });
-        setSuccessMessage(`Projeto "${data.nome}" cadastrado com sucesso.`);
+        setSuccessMessage(`Projeto cadastrado com sucesso.`);
       }
     } catch (err: unknown) {
-      console.error('Erro ao salvar projeto:', err);
-      const msg = err instanceof Error ? err.message : 'Falha ao salvar dados.';
+      const msg = handleUserError(err, { operation: 'Salvar Projeto', eventId: activeEventId });
       setErrorMessage(msg);
-      throw err; // Repassa para o ProjectForm exibir no formulário
+      throw new Error(msg);
     }
   };
 
   // 3. FLUXO DE EXCLUSÃO SEGURA / PROTEÇÃO DE HISTÓRICO
   const handleRequestDelete = async (project: Project) => {
     if (!isEventAdmin) {
-      setErrorMessage('Operação não permitida: Apenas administradores do evento podem excluir projetos.');
+      setErrorMessage('Você não possui autorização para realizar esta ação.');
       return;
     }
     setErrorMessage(null);
@@ -207,7 +205,7 @@ export const AdminProjectsPage: React.FC = () => {
         isChecking: false,
       }));
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Erro ao checar histórico.';
+      const msg = handleUserError(err, { operation: 'Verificar Histórico do Projeto', eventId: activeEventId, projectId: project.id });
       setErrorMessage(msg);
       setDeleteModalState((prev) => ({
         ...prev,
@@ -222,14 +220,14 @@ export const AdminProjectsPage: React.FC = () => {
     if (!project) return;
 
     if (history?.hasHistory) {
-      setErrorMessage('Ação bloqueada: projetos com histórico não podem ser excluídos fisicamente.');
+      setErrorMessage('Não é possível excluir este registro porque existem informações vinculadas a ele.');
       return;
     }
 
     setDeleteModalState((prev) => ({ ...prev, isDeleting: true }));
     try {
       await EventService.deleteProject(project.id, false);
-      setSuccessMessage(`Projeto "${project.nome}" excluído com sucesso.`);
+      setSuccessMessage(`Projeto excluído com sucesso.`);
       setDeleteModalState({
         isOpen: false,
         project: null,
@@ -238,7 +236,7 @@ export const AdminProjectsPage: React.FC = () => {
         isDeleting: false,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Falha ao excluir projeto.';
+      const msg = handleUserError(err, { operation: 'Exclusão de Projeto', eventId: activeEventId, projectId: project.id });
       setErrorMessage(msg);
       setDeleteModalState((prev) => ({ ...prev, isDeleting: false }));
     }

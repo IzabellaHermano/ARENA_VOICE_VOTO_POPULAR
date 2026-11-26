@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AdminActionButton } from '@/components/admin';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
+import { handleUserError } from '@/utils/errorHandler';
 
 export const AdminLoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -74,12 +75,7 @@ export const AdminLoginPage: React.FC = () => {
         navigate(destination, { replace: true });
       }, 400);
     } catch (err: unknown) {
-      console.error(err);
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Falha ao autenticar. Verifique suas credenciais de acesso ou contate o superadministrador.';
-      setErrorMessage(msg);
+      setErrorMessage(handleUserError(err, { operation: 'Autenticação Administrativa' }));
     } finally {
       setIsLoading(false);
     }

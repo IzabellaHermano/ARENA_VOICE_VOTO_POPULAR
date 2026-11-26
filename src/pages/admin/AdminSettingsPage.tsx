@@ -6,6 +6,7 @@ import { SettingsService } from '@/services/settingsService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
 import { AdminActionButton } from '@/components/admin';
 import { formatCountdown } from '@/utils/approvalCalculator';
+import { handleUserError } from '@/utils/errorHandler';
 import {
   Sliders,
   Save,
@@ -175,8 +176,7 @@ export const AdminSettingsPage: React.FC = () => {
       setShowWeightConfirm(false);
       setTimeout(() => setSaveSuccess(false), 4000);
     } catch (err: any) {
-      console.error('Falha ao salvar configurações:', err);
-      setErrorMessage(err.message || 'Falha ao salvar configurações.');
+      setErrorMessage(handleUserError(err, { operation: 'Salvar Configurações', eventId: activeEventId }));
     } finally {
       setIsSaving(false);
     }
@@ -215,7 +215,7 @@ export const AdminSettingsPage: React.FC = () => {
       setRecalcSuccess(`Resultados recalculados com sucesso para ${res.recalculatedCount} projeto(s)!`);
       setTimeout(() => setRecalcSuccess(null), 4000);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Falha ao recalcular resultados.');
+      setErrorMessage(handleUserError(err, { operation: 'Recalcular Resultados', eventId: activeEventId }));
     } finally {
       setIsRecalculating(false);
     }

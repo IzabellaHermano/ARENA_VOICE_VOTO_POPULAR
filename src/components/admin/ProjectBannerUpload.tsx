@@ -10,6 +10,7 @@ import {
   FolderPlus,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/supabase/client';
+import { handleUserError, logTechnicalError } from '@/utils/errorHandler';
 
 export interface ProjectBannerUploadProps {
   currentBannerUrl?: string;
@@ -135,24 +136,10 @@ export const ProjectBannerUpload: React.FC<ProjectBannerUploadProps> = ({
         });
 
       if (uploadError) {
-        console.warn('Falha no upload do Supabase Storage:', uploadError);
+        logTechnicalError(uploadError, { operation: 'Upload de Imagem (Projeto)' });
         URL.revokeObjectURL(localPreview);
         setPreviewUrl(currentBannerUrl || '');
-
-        const errCode = (uploadError as any).statusCode || (uploadError as any).status;
-        const msg = uploadError.message || '';
-
-        if (msg.includes('not found') || msg.includes('bucket') || errCode === '404' || errCode === 404) {
-          setErrorMessage(
-            'Bucket "project-banners" não foi criado no Supabase Storage. É necessário autorizar o script SQL incremental de criação do bucket.'
-          );
-        } else if (errCode === '403' || errCode === 403 || msg.includes('policy') || msg.includes('row-level security')) {
-          setErrorMessage(
-            'Permissão negada pelo Supabase Storage (RLS). Apenas administradores autenticados podem enviar banners para o bucket "project-banners".'
-          );
-        } else {
-          setErrorMessage(`Erro ao enviar arquivo para o Supabase Storage: ${msg}`);
-        }
+        setErrorMessage(handleUserError(uploadError, { operation: 'Upload de Imagem' }));
         setIsUploading(false);
         return;
       }
@@ -165,12 +152,12 @@ export const ProjectBannerUpload: React.FC<ProjectBannerUploadProps> = ({
       const finalUrl = publicData.publicUrl;
       setPreviewUrl(finalUrl);
       onBannerUploaded(finalUrl, uploadData.path);
-      setSuccessMessage('Banner enviado e vinculado com sucesso!');
+      setSuccessMessage('Imagem enviada com sucesso!');
     } catch (err: any) {
-      console.error('Erro no upload de banner:', err);
+      logTechnicalError(err, { operation: 'Upload de Imagem (Projeto)' });
       URL.revokeObjectURL(localPreview);
       setPreviewUrl(currentBannerUrl || '');
-      setErrorMessage(err?.message || 'Falha ao processar upload do banner.');
+      setErrorMessage(handleUserError(err, { operation: 'Upload de Imagem' }));
     } finally {
       setIsUploading(false);
     }

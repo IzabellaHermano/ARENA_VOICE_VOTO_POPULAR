@@ -4,6 +4,7 @@ import { X, Save, AlertCircle } from 'lucide-react';
 import { AdminActionButton } from './AdminActionButton';
 import { ProjectBannerUpload } from './ProjectBannerUpload';
 import { supabase } from '@/supabase/client';
+import { handleUserError } from '@/utils/errorHandler';
 
 export interface ProjectFormProps {
   isOpen: boolean;
@@ -102,8 +103,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({
       setNewlyUploadedStoragePath(null);
       onClose();
     } catch (err: any) {
-      console.error('Erro ao submeter formulário de projeto:', err);
-      setError(err?.message || 'Falha ao salvar o projeto no Supabase.');
+      setError(handleUserError(err, { operation: 'Salvar Projeto' }));
     } finally {
       setIsSubmitting(false);
     }

@@ -25,6 +25,7 @@ import { AdminProfile, EventAdminAssignment } from '@/types/supabase';
 import { AdminUsersService, CreateAdminPayload } from '@/services/adminUsersService';
 import { EventService, EventSummary } from '@/services/eventService';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
+import { handleUserError } from '@/utils/errorHandler';
 
 export const AdminUsersPage: React.FC = () => {
   const { adminUser, isSuperadmin } = useAdminAuth();
@@ -77,7 +78,7 @@ export const AdminUsersPage: React.FC = () => {
       });
       setAllAssignmentsMap(map);
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao carregar dados de usuários e permissões.');
+      setFeedbackError(handleUserError(err, { operation: 'Carregar Usuários' }));
     } finally {
       setIsLoading(false);
     }
@@ -117,7 +118,7 @@ export const AdminUsersPage: React.FC = () => {
       };
 
       await AdminUsersService.createAdmin(payload);
-      setFeedbackSuccess(`Administrador "${name}" cadastrado com sucesso no Supabase!`);
+      setFeedbackSuccess(`Administrador "${name}" cadastrado com sucesso!`);
       setIsCreateModalOpen(false);
 
       // Limpa formulário
@@ -129,7 +130,7 @@ export const AdminUsersPage: React.FC = () => {
 
       await loadAdmins();
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao cadastrar administrador.');
+      setFeedbackError(handleUserError(err, { operation: 'Cadastrar Usuário' }));
     } finally {
       setIsSubmitting(false);
     }
@@ -161,7 +162,7 @@ export const AdminUsersPage: React.FC = () => {
         prev.map((adm) => (adm.id === targetAdmin.id ? { ...adm, active: updatedStatus } : adm))
       );
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao alternar status do usuário.');
+      setFeedbackError(handleUserError(err, { operation: 'Alternar Status do Usuário' }));
     }
   };
 
@@ -191,7 +192,7 @@ export const AdminUsersPage: React.FC = () => {
       setFeedbackSuccess(`Usuário "${targetAdmin.name}" removido com sucesso.`);
       setAdminsList((prev) => prev.filter((adm) => adm.id !== targetAdmin.id));
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao excluir usuário.');
+      setFeedbackError(handleUserError(err, { operation: 'Excluir Usuário' }));
     }
   };
 
@@ -212,7 +213,7 @@ export const AdminUsersPage: React.FC = () => {
       });
       setAdminAssignedRoles(roleMap);
     } catch (err: any) {
-      setFeedbackError('Erro ao carregar permissões de eventos: ' + err.message);
+      setFeedbackError(handleUserError(err, { operation: 'Carregar Vínculos de Eventos' }));
     } finally {
       setIsLoadingEventsModal(false);
     }
@@ -278,7 +279,7 @@ export const AdminUsersPage: React.FC = () => {
         } no evento "${eventName}".`
       );
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao conceder/alterar papel no evento.');
+      setFeedbackError(handleUserError(err, { operation: 'Vincular Papel no Evento', eventId }));
     } finally {
       setEventActionLoading(null);
     }
@@ -300,7 +301,7 @@ export const AdminUsersPage: React.FC = () => {
 
       await executeRevokeAccess(eventId, eventName);
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao verificar administradores do evento.');
+      setFeedbackError(handleUserError(err, { operation: 'Verificar Administradores do Evento', eventId }));
       setEventActionLoading(null);
     }
   };
@@ -331,7 +332,7 @@ export const AdminUsersPage: React.FC = () => {
 
       setFeedbackSuccess(`Vínculo com o evento "${eventName}" removido com sucesso.`);
     } catch (err: any) {
-      setFeedbackError(err.message || 'Falha ao revogar acesso ao evento.');
+      setFeedbackError(handleUserError(err, { operation: 'Revogar Acesso ao Evento', eventId }));
     } finally {
       setEventActionLoading(null);
     }
