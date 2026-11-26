@@ -130,7 +130,7 @@ export const EvaluationPage: React.FC = () => {
             icon={<Send className="w-4 h-4 fill-current" />}
             className="shadow-red-glow text-sm sm:text-base py-3.5"
           >
-            {isSubmitting ? 'REGISTRANDO NO SERVIDOR...' : 'AVALIAR'}
+            {isSubmitting ? 'ENVIANDO AVALIAÇÃO...' : 'AVALIAR'}
           </VotingButton>
 
           {!isFormComplete && (

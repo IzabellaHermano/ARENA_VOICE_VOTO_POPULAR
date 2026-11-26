@@ -73,7 +73,7 @@ export const WaitingPage: React.FC = () => {
         <div className="flex items-center justify-center gap-2 text-[11px] text-gray-400 font-medium">
           <RadioTower className={`w-3.5 h-3.5 ${connectionStatus === 'connected' ? 'text-arena-green animate-pulse' : 'text-gray-500'}`} />
           <span>
-            {connectionStatus === 'connected' ? 'Sincronizado em tempo real com o palco' : 'Conectando ao servidor...'}
+            {connectionStatus === 'connected' ? 'Sincronizado em tempo real com o palco' : 'Conectando ao sistema...'}
           </span>
         </div>
       </div>

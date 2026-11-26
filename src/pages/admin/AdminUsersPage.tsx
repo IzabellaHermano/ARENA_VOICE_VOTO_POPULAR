@@ -752,7 +752,7 @@ export const AdminUsersPage: React.FC = () => {
             </div>
 
             <p className="text-xs text-gray-400 mb-6">
-              Crie a conta de acesso no Supabase Auth e defina o perfil institucional
+              Crie a conta de acesso e defina o perfil institucional
             </p>
 
             <form onSubmit={handleCreateSubmit} className="space-y-4">

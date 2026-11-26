@@ -225,7 +225,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({
               icon={<Save className="w-4 h-4" />}
             >
               {isSubmitting
-                ? 'Salvando no banco...'
+                ? 'Salvando informações...'
                 : projectToEdit
                 ? 'Salvar Alterações'
                 : 'Cadastrar Projeto'}

@@ -369,7 +369,7 @@ export const AdminRoundPage: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-arena-red/15 text-arena-red border border-arena-red/30 text-xs font-bold uppercase tracking-wider mb-2">
             <RadioTower className="w-3.5 h-3.5 animate-pulse" />
-            <span>Transmissão em Tempo Real • Supabase</span>
+            <span>Atualização em Tempo Real</span>
           </div>
           <h2 className="text-2xl sm:text-3xl font-black text-white">
             Controle da Rodada e Telão Oficial

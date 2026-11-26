@@ -755,13 +755,13 @@ export const AdminEventsPage: React.FC = () => {
                     <AlertTriangle className="w-5 h-5 shrink-0" />
                     <span>
                       {deleteHistoryCheck?.exists === false
-                        ? 'Evento Não Localizado no Banco de Dados'
+                        ? 'Evento Não Localizado no Sistema'
                         : 'Confirmação de Exclusão Definitiva'}
                     </span>
                   </div>
                   <p className="text-xs text-gray-300 leading-relaxed">
                     {deleteHistoryCheck?.exists === false ? (
-                      <>Este evento não consta mais no banco de dados. Confirme para removê-lo da sua listagem.</>
+                      <>Este evento não consta mais no sistema. Confirme para removê-lo da sua listagem.</>
                     ) : (
                       <>Tem certeza de que deseja excluir permanentemente o evento <strong className="text-white">"{eventToDelete.name}"</strong>?</>
                     )}

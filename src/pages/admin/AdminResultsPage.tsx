@@ -293,7 +293,7 @@ export const AdminResultsPage: React.FC = () => {
       {isLoading ? (
         <div className="flex items-center justify-center p-12 gap-2 text-arena-blue text-sm">
           <Loader2 className="w-5 h-5 animate-spin" />
-          <span>Carregando dados agregados do sistema...</span>
+          <span>Carregando resultados...</span>
         </div>
       ) : (
         <>

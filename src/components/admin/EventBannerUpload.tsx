@@ -122,7 +122,7 @@ export const EventBannerUpload: React.FC<EventBannerUploadProps> = ({
     setIsUploading(true);
     try {
       if (!isSupabaseConfigured) {
-        throw new Error('Supabase não configurado no ambiente.');
+        throw new Error('Serviço de envio de imagens indisponível no momento.');
       }
 
       // Se havia um arquivo temporário enviado nesta mesma sessão, remove para não criar órfãos

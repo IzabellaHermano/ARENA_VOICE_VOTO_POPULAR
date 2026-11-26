@@ -28,7 +28,7 @@ export const AdminUsersService = {
    */
   async listAdmins(): Promise<AdminProfile[]> {
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     const { data, error } = await supabase
@@ -57,7 +57,7 @@ export const AdminUsersService = {
     }
 
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     // 1. Verifica se já existe perfil com este e-mail em admin_profiles
@@ -104,7 +104,7 @@ export const AdminUsersService = {
       ) {
         throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado no sistema de autenticação.`);
       }
-      throw new Error(`Falha ao criar credenciais no Supabase Auth: ${authError.message}`);
+      throw new Error('Não foi possível cadastrar as credenciais de acesso. Verifique os dados informados.');
     }
 
     // Se o Supabase Auth retornar usuário sem identities, o e-mail já existe
@@ -165,7 +165,7 @@ export const AdminUsersService = {
    */
   async updateAdmin(userId: string, payload: UpdateAdminPayload): Promise<void> {
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     // 1. Tenta atualizar via RPC admin_manage_profile
@@ -202,7 +202,7 @@ export const AdminUsersService = {
     const nextActive = !currentActive;
 
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     // 1. Tenta via RPC admin_manage_profile
@@ -232,7 +232,7 @@ export const AdminUsersService = {
    */
   async deleteAdmin(userId: string): Promise<void> {
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     // 1. Tenta via RPC admin_manage_profile
@@ -375,7 +375,7 @@ export const AdminUsersService = {
     }
 
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     const { data: { user: currentUser } } = await supabase.auth.getUser();
@@ -450,7 +450,7 @@ export const AdminUsersService = {
     }
 
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     const { error } = await supabase
@@ -476,7 +476,7 @@ export const AdminUsersService = {
     }
 
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     // 1. Tenta via RPC sync_admin_event_access
@@ -544,7 +544,7 @@ export const AdminUsersService = {
     }
 
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase não está configurado.');
+      throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
     // 1. Tenta via RPC atômica

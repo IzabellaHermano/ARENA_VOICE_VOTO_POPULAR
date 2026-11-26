@@ -44,7 +44,7 @@ export const PublicLayout: React.FC = () => {
         {connectionStatus === 'reconnecting' && (
           <div className="mb-2 p-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-bold text-center flex items-center justify-center gap-1.5 animate-pulse">
             <RadioTower className="w-3.5 h-3.5 shrink-0" />
-            <span>Reconectando aos servidores da Arena Voice...</span>
+            <span>Reconectando ao Arena Voice...</span>
           </div>
         )}
 

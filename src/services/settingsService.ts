@@ -196,7 +196,7 @@ export class SettingsService {
         }
 
         if (rpcError) {
-          throw new Error(`Falha no banco ao atualizar configurações: ${rpcError.message}`);
+          throw new Error('Não foi possível salvar as configurações. Tente novamente.');
         }
       } catch (err: any) {
         console.warn(`[SettingsService] Erro ao persistir no Supabase: ${err.message}`);
@@ -297,7 +297,7 @@ export class SettingsService {
           return { success: true, recalculatedCount: count };
         }
       } catch (err: any) {
-        throw new Error(`Falha ao recalcular resultados no Supabase: ${err.message}`);
+        throw new Error('Não foi possível recalcular os resultados no momento.');
       }
     }
 

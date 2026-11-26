@@ -389,7 +389,7 @@ export const AdminProjectsPage: React.FC = () => {
       ) : isLoadingList ? (
         <div className="bg-arena-card border border-arena-border rounded-2xl p-12 text-center flex flex-col items-center justify-center">
           <div className="w-10 h-10 border-2 border-arena-gold border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-sm font-semibold text-gray-300">Carregando projetos do Supabase...</p>
+          <p className="text-sm font-semibold text-gray-300">Carregando projetos...</p>
         </div>
       ) : (
         <div className="bg-arena-card border border-arena-border/70 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4">

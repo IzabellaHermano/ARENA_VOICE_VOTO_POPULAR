@@ -632,7 +632,7 @@ export const EventService = {
         roundsCount: 0,
         votesCount: 0,
         resultsCount: 0,
-        summary: 'Serviço de banco de dados não configurado.',
+        summary: 'Serviço temporariamente indisponível.',
       };
     }
 
@@ -653,7 +653,7 @@ export const EventService = {
           roundsCount: 0,
           votesCount: 0,
           resultsCount: 0,
-          summary: 'O evento não foi localizado no banco de dados. Ele será removido da tela.',
+          summary: 'O evento não foi localizado no sistema. Ele será removido da sua listagem.',
         };
       }
 
@@ -721,7 +721,7 @@ export const EventService = {
     }
 
     if (!isSupabaseConfigured) {
-      throw new Error('Serviço de banco de dados não configurado.');
+      throw new Error('Serviço temporariamente indisponível.');
     }
 
     // 0. Verifica primeiro se o evento realmente existe no banco de dados
@@ -1568,7 +1568,7 @@ export const EventService = {
       return data as { success: boolean; round_id: string; project_id: string };
     }
 
-    throw new Error('Serviço de banco de dados não configurado.');
+    throw new Error('Serviço temporariamente indisponível.');
   },
 
   /**
@@ -1585,7 +1585,7 @@ export const EventService = {
       return data as { success: boolean; round_id: string };
     }
 
-    throw new Error('Serviço de banco de dados não configurado.');
+    throw new Error('Serviço temporariamente indisponível.');
   },
 
   /**
@@ -1603,7 +1603,7 @@ export const EventService = {
       return data as { success: boolean; project_id: string };
     }
 
-    throw new Error('Serviço de banco de dados não configurado.');
+    throw new Error('Serviço temporariamente indisponível.');
   },
 
   /**
@@ -1765,13 +1765,13 @@ export const EventService = {
 
       if (error) {
         console.error('Erro ao inserir projeto no Supabase:', error);
-        throw new Error(`Falha ao cadastrar projeto no banco: ${error.message}`);
+        throw new Error('Não foi possível cadastrar o projeto. Tente novamente.');
       }
 
       return mapProjectRow(data);
     }
 
-    throw new Error('Supabase não está configurado para operações no banco de dados.');
+    throw new Error('Serviço temporariamente indisponível.');
   },
 
   /**
@@ -1817,13 +1817,13 @@ export const EventService = {
 
       if (error) {
         console.error('Erro ao atualizar projeto no Supabase:', error);
-        throw new Error(`Falha ao atualizar projeto no banco: ${error.message}`);
+        throw new Error('Não foi possível atualizar o projeto. Tente novamente.');
       }
 
       return mapProjectRow(data);
     }
 
-    throw new Error('Supabase não está configurado para operações no banco de dados.');
+    throw new Error('Serviço temporariamente indisponível.');
   },
 
   /**
@@ -1838,7 +1838,7 @@ export const EventService = {
         roundsCount: 0,
         votesCount: 0,
         resultsCount: 0,
-        summary: 'Supabase não conectado.',
+        summary: 'Sistema temporariamente desconectado.',
       };
     }
 
@@ -1905,13 +1905,13 @@ export const EventService = {
       const { error } = await supabase.from('projects').delete().eq('id', projectId);
       if (error) {
         console.error('Erro ao excluir projeto no Supabase:', error);
-        throw new Error(`Falha ao excluir projeto do banco: ${error.message}`);
+        throw new Error('Não foi possível excluir o projeto. Tente novamente.');
       }
 
       return { success: true, id: projectId };
     }
 
-    throw new Error('Supabase não está configurado para operações no banco de dados.');
+    throw new Error('Serviço temporariamente indisponível.');
   },
 
   /**

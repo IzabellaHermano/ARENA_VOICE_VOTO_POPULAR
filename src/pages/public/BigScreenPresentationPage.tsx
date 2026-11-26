@@ -726,7 +726,7 @@ export const BigScreenPresentationPage: React.FC = () => {
                       Finalizada
                     </div>
                     <span className="text-[9px] text-gray-500 font-medium">
-                      Votos congelados no banco
+                      Votação encerrada oficialmente
                     </span>
                   </div>
                   <div className="w-12 h-12 rounded-2xl bg-arena-gold/15 border border-arena-gold/30 flex items-center justify-center text-arena-gold shrink-0">
@@ -908,7 +908,7 @@ export const BigScreenPresentationPage: React.FC = () => {
       {/* Footer Minimalista */}
       <footer className="w-full pt-4 pb-14 sm:pb-12 border-t border-white/10 z-20 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
         <span className="text-gray-400 font-medium text-[11px]">
-          Arena Voice • Telão Oficial 16:9 • Transmissão em Tempo Real Supabase
+          Arena Voice • Telão Oficial 16:9 • Atualização em Tempo Real
         </span>
         <span className="text-gray-500 font-mono text-[10px]">
           Status do Sistema: Sincronizado

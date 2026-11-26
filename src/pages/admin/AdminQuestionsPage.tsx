@@ -609,7 +609,7 @@ export const AdminQuestionsPage: React.FC = () => {
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs space-y-1">
               <p className="font-bold">Regra de Integridade Histórica:</p>
               <p className="text-[11px]">
-                Se este critério já tiver votos registrados em qualquer rodada, a exclusão física será rejeitada pelo banco. Caso deseje retirá-lo de votações futuras, recomendamos utilizar a opção <strong>Desativar</strong>.
+                Se este critério já tiver votos registrados em qualquer rodada, ele não poderá ser excluído para preservar o histórico da votação. Caso deseje retirá-lo de avaliações futuras, utilize a opção <strong>Desativar</strong>.
               </p>
             </div>
 

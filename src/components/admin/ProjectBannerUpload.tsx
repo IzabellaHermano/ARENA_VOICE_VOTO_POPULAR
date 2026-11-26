@@ -120,7 +120,7 @@ export const ProjectBannerUpload: React.FC<ProjectBannerUploadProps> = ({
     setIsUploading(true);
     try {
       if (!isSupabaseConfigured) {
-        throw new Error('Supabase não configurado no ambiente.');
+        throw new Error('Serviço de envio de imagens indisponível no momento.');
       }
 
       const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
