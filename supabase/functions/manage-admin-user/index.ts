@@ -98,7 +98,32 @@ serve(async (req: Request) => {
       case "create": {
         if (!email || !password || !name) {
           return new Response(
-            JSON.stringify({ error: "Nome, e-mail e senha inicial são obrigatórios." }),
+            JSON.stringify({ error: "Nome completo, e-mail institucional e senha inicial são obrigatórios." }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const trimmedName = name.trim();
+        const trimmedEmail = email.trim().toLowerCase();
+
+        if (trimmedName.length < 3) {
+          return new Response(
+            JSON.stringify({ error: "O nome completo deve conter no mínimo 3 caracteres." }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(trimmedEmail)) {
+          return new Response(
+            JSON.stringify({ error: "O e-mail institucional informado possui formato inválido." }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        if (password.length < 6) {
+          return new Response(
+            JSON.stringify({ error: "A senha inicial deve conter no mínimo 6 caracteres." }),
             { status: 400, headers: corsHeaders }
           );
         }
@@ -109,20 +134,26 @@ serve(async (req: Request) => {
         // Cria o usuário no Supabase Auth com senha e confirmação automática
         const { data: newUser, error: createAuthError } =
           await adminClient.auth.admin.createUser({
-            email: email.trim().toLowerCase(),
+            email: trimmedEmail,
             password,
             email_confirm: true,
             user_metadata: {
-              name: name.trim(),
+              name: trimmedName,
               role: targetRole,
             },
           });
 
         if (createAuthError || !newUser?.user) {
+          const authMsg = createAuthError?.message || "";
+          let userFriendlyMsg = "Erro ao cadastrar usuário no sistema.";
+          if (authMsg.toLowerCase().includes("already registered") || authMsg.toLowerCase().includes("already exists")) {
+            userFriendlyMsg = `O e-mail "${trimmedEmail}" já está cadastrado no sistema.`;
+          } else if (authMsg.toLowerCase().includes("rate limit") || authMsg.toLowerCase().includes("too many")) {
+            userFriendlyMsg = "Limite de solicitações atingido temporariamente. Aguarde alguns minutos ou contate o administrador do sistema.";
+          }
+
           return new Response(
-            JSON.stringify({
-              error: `Erro ao criar usuário no Supabase Auth: ${createAuthError?.message || "Erro desconhecido"}`,
-            }),
+            JSON.stringify({ error: userFriendlyMsg }),
             { status: 400, headers: corsHeaders }
           );
         }
@@ -132,8 +163,8 @@ serve(async (req: Request) => {
           .from("admin_profiles")
           .insert({
             id: newUser.user.id,
-            name: name.trim(),
-            email: email.trim().toLowerCase(),
+            name: trimmedName,
+            email: trimmedEmail,
             role: targetRole,
             active: isTargetActive,
           });

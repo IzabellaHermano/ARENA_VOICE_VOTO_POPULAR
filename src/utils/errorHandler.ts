@@ -129,6 +129,16 @@ export function formatUserErrorMessage(error: any, context?: TechnicalErrorConte
     return 'Sua sessão não está autorizada para acessar esta funcionalidade. Faça login novamente.';
   }
 
+  // 5.1 Limite de requisições / Rate Limit (429 / over_email_send_rate_limit)
+  if (
+    raw.includes('rate limit') ||
+    raw.includes('too many requests') ||
+    raw.includes('over_email_send_rate_limit') ||
+    code === '429'
+  ) {
+    return 'Limite de solicitações atingido temporariamente. Aguarde alguns minutos ou contate o administrador do sistema.';
+  }
+
   // 6. Falha de rede / Conexão
   if (
     raw.includes('failed to fetch') ||

@@ -28,7 +28,7 @@ import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { handleUserError } from '@/utils/errorHandler';
 
 export const AdminUsersPage: React.FC = () => {
-  const { adminUser, isSuperadmin } = useAdminAuth();
+  const { adminUser, isSuperadmin, isLoading: isAuthLoading } = useAdminAuth();
 
   const [adminsList, setAdminsList] = useState<AdminProfile[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -94,16 +94,27 @@ export const AdminUsersPage: React.FC = () => {
     setFeedbackSuccess(null);
 
     const name = createName.trim();
-    const email = createEmail.trim();
+    const email = createEmail.trim().toLowerCase();
 
     if (!name || !email) {
       setFeedbackError('Nome completo e e-mail institucional são obrigatórios.');
       return;
     }
 
+    if (name.length < 3) {
+      setFeedbackError('O nome completo deve conter no mínimo 3 caracteres.');
+      return;
+    }
+
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
-      setFeedbackError('Por favor, insira um e-mail válido.');
+      setFeedbackError('Por favor, insira um e-mail válido (ex: usuario@cptm.sp.gov.br).');
+      return;
+    }
+
+    const passwordToUse = createPassword.trim() || 'ArenaVoice@2025';
+    if (passwordToUse.length < 6) {
+      setFeedbackError('A senha inicial de acesso deve conter no mínimo 6 caracteres.');
       return;
     }
 
@@ -112,13 +123,20 @@ export const AdminUsersPage: React.FC = () => {
       const payload: CreateAdminPayload = {
         name,
         email,
-        password: createPassword.trim() || 'ArenaVoice@2025',
+        password: passwordToUse,
         role: createRole,
         active: createActive,
       };
 
-      await AdminUsersService.createAdmin(payload);
-      setFeedbackSuccess(`Administrador "${name}" cadastrado com sucesso!`);
+      const created = await AdminUsersService.createAdmin(payload);
+      const roleLabel =
+        created.role === 'superadmin'
+          ? 'Superadministrador'
+          : created.role === 'admin'
+          ? 'Administrador'
+          : 'Operador';
+
+      setFeedbackSuccess(`Usuário "${name}" cadastrado com sucesso com perfil de ${roleLabel}!`);
       setIsCreateModalOpen(false);
 
       // Limpa formulário
@@ -133,6 +151,31 @@ export const AdminUsersPage: React.FC = () => {
       setFeedbackError(handleUserError(err, { operation: 'Cadastrar Usuário' }));
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (targetAdmin: AdminProfile) => {
+    const defaultPwd = 'ArenaVoice@2025';
+    const newPwd = window.prompt(
+      `Defina uma nova senha para o usuário "${targetAdmin.name}" (mínimo 6 caracteres):`,
+      defaultPwd
+    );
+
+    if (newPwd === null) return; // cancelou
+
+    const trimmedPwd = newPwd.trim();
+    if (trimmedPwd.length < 6) {
+      setFeedbackError('A nova senha deve conter no mínimo 6 caracteres.');
+      return;
+    }
+
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      await AdminUsersService.updateAdmin(targetAdmin.id, { password: trimmedPwd });
+      setFeedbackSuccess(`Senha do usuário "${targetAdmin.name}" redefinida com sucesso.`);
+    } catch (err: any) {
+      setFeedbackError(handleUserError(err, { operation: 'Redefinir Senha do Usuário' }));
     }
   };
 
@@ -356,6 +399,18 @@ export const AdminUsersPage: React.FC = () => {
   const unassignedCount = adminsList.filter(
     (u) => u.role !== 'superadmin' && (!allAssignmentsMap[u.id] || allAssignmentsMap[u.id].length === 0)
   ).length;
+
+  if (!isAuthLoading && !isSuperadmin) {
+    return (
+      <div className="p-8 bg-arena-card border border-arena-border rounded-3xl text-center max-w-xl mx-auto my-12 shadow-2xl">
+        <ShieldCheck className="w-12 h-12 text-arena-gold mx-auto mb-4" />
+        <h2 className="text-xl font-bold text-white mb-2">Acesso Restrito ao Superadministrador</h2>
+        <p className="text-sm text-gray-400">
+          O módulo de Gerenciamento de Administradores e cadastro de novos usuários é reservado exclusivamente para o perfil Superadmin.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -681,6 +736,16 @@ export const AdminUsersPage: React.FC = () => {
                               <Trophy className="w-4 h-4" />
                             </button>
 
+                            {/* Redefinir Senha */}
+                            <button
+                              type="button"
+                              onClick={() => handleResetPassword(adm)}
+                              title="Redefinir senha de acesso"
+                              className="p-2 rounded-xl border border-arena-border text-gray-400 hover:text-arena-blue hover:border-arena-blue/50 hover:bg-arena-blue/10 transition-colors"
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+
                             {/* Alternar Ativo/Inativo */}
                             <button
                               type="button"
@@ -740,8 +805,9 @@ export const AdminUsersPage: React.FC = () => {
           <div className="w-full max-w-lg bg-arena-card border border-arena-border rounded-3xl p-6 sm:p-8 shadow-2xl relative">
             <button
               type="button"
-              onClick={() => setIsCreateModalOpen(false)}
-              className="absolute right-4 top-4 text-gray-400 hover:text-white p-1 rounded-lg hover:bg-white/10"
+              disabled={isSubmitting}
+              onClick={() => !isSubmitting && setIsCreateModalOpen(false)}
+              className="absolute right-4 top-4 text-gray-400 hover:text-white p-1 rounded-lg hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
             >
               <X className="w-5 h-5" />
             </button>
@@ -766,10 +832,11 @@ export const AdminUsersPage: React.FC = () => {
                   <input
                     type="text"
                     value={createName}
+                    disabled={isSubmitting}
                     onChange={(e) => setCreateName(e.target.value)}
                     placeholder="Ex: Carlos Eduardo Silveira"
                     required
-                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-red transition-colors"
+                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-red transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -784,10 +851,11 @@ export const AdminUsersPage: React.FC = () => {
                   <input
                     type="email"
                     value={createEmail}
+                    disabled={isSubmitting}
                     onChange={(e) => setCreateEmail(e.target.value)}
                     placeholder="operador@cptm.sp.gov.br"
                     required
-                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-red transition-colors"
+                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-red transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -802,9 +870,10 @@ export const AdminUsersPage: React.FC = () => {
                   <input
                     type="text"
                     value={createPassword}
+                    disabled={isSubmitting}
                     onChange={(e) => setCreatePassword(e.target.value)}
                     placeholder="ArenaVoice@2025"
-                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-red transition-colors font-mono"
+                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-red transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <span className="text-[10px] text-gray-500 mt-1 block">
@@ -818,25 +887,29 @@ export const AdminUsersPage: React.FC = () => {
                   Perfil Global
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCreateRole('superadmin')}
-                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all ${
-                      createRole === 'superadmin'
-                        ? 'bg-arena-gold/15 border-arena-gold text-white shadow-yellow-glow'
-                        : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
-                    }`}
-                  >
-                    <span className="text-xs font-black uppercase text-arena-gold">Superadmin</span>
-                    <span className="text-[10px] text-gray-400 mt-1 leading-tight">
-                      Acesso total, usuários e configs
-                    </span>
-                  </button>
+                  {isSuperadmin && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => setCreateRole('superadmin')}
+                      className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                        createRole === 'superadmin'
+                          ? 'bg-arena-gold/15 border-arena-gold text-white shadow-yellow-glow'
+                          : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
+                      }`}
+                    >
+                      <span className="text-xs font-black uppercase text-arena-gold">Superadmin</span>
+                      <span className="text-[10px] text-gray-400 mt-1 leading-tight">
+                        Acesso total, usuários e configs
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
+                    disabled={isSubmitting}
                     onClick={() => setCreateRole('admin')}
-                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all ${
+                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                       createRole === 'admin'
                         ? 'bg-arena-blue/15 border-arena-blue text-white shadow-blue-glow'
                         : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
@@ -850,8 +923,9 @@ export const AdminUsersPage: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={isSubmitting}
                     onClick={() => setCreateRole('operator')}
-                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all ${
+                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                       createRole === 'operator'
                         ? 'bg-gray-400/20 border-gray-300 text-white'
                         : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
@@ -875,8 +949,9 @@ export const AdminUsersPage: React.FC = () => {
                 </div>
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => setCreateActive((prev) => !prev)}
-                  className={`w-12 h-6 rounded-full transition-colors relative p-0.5 ${
+                  className={`w-12 h-6 rounded-full transition-colors relative p-0.5 disabled:opacity-50 disabled:cursor-not-allowed ${
                     createActive ? 'bg-arena-green' : 'bg-gray-700'
                   }`}
                 >
@@ -893,7 +968,8 @@ export const AdminUsersPage: React.FC = () => {
                 <AdminActionButton
                   type="button"
                   variant="secondary"
-                  onClick={() => setIsCreateModalOpen(false)}
+                  disabled={isSubmitting}
+                  onClick={() => !isSubmitting && setIsCreateModalOpen(false)}
                   className="w-1/2 py-3 text-xs"
                 >
                   Cancelar
@@ -903,9 +979,10 @@ export const AdminUsersPage: React.FC = () => {
                   type="submit"
                   variant="danger"
                   isLoading={isSubmitting}
+                  disabled={isSubmitting}
                   className="w-1/2 py-3 text-xs"
                 >
-                  Cadastrar Administrador
+                  {isSubmitting ? 'Cadastrando...' : 'Cadastrar Administrador'}
                 </AdminActionButton>
               </div>
             </form>

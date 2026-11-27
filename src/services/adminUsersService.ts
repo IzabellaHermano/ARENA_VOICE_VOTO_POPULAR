@@ -1,5 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured, supabaseUrl, supabaseAnonKey } from '@/supabase/client';
+import { supabase, isSupabaseConfigured } from '@/supabase/client';
 import { AdminProfile, EventAdminAssignment } from '@/types/supabase';
 
 export interface CreateAdminPayload {
@@ -45,8 +44,15 @@ export const AdminUsersService = {
   },
 
   /**
-   * Cadastra novo usuário administrativo real no Supabase Auth e persiste perfil em admin_profiles.
-   * Utiliza um cliente isolado para o signUp para não interferir na sessão ativa do Superadmin.
+   * Cadastra novo usuário administrativo de forma 100% segura no servidor.
+   * NUNCA utiliza client.auth.signUp() no frontend para evitar esgotamento de quota SMTP (HTTP 429).
+   * 
+   * Estratégia de Criação Segura:
+   * 1. Valida pré-requisitos de formato e sessão do usuário solicitante.
+   * 2. Confirma perfil do solicitante (apenas Superadministrador ativo).
+   * 3. Tenta execução via Supabase Edge Function 'manage-admin-user' (com privilégios elevados server-side).
+   * 4. Se a Edge Function não estiver implantada (404), executa a RPC PostgreSQL 'admin_manage_profile'
+   *    (SECURITY DEFINER), que cria o usuário no servidor auth.users e insere em admin_profiles atomicamente.
    */
   async createAdmin(payload: CreateAdminPayload): Promise<AdminProfile> {
     const trimmedEmail = payload.email.trim().toLowerCase();
@@ -56,94 +62,131 @@ export const AdminUsersService = {
       throw new Error('Nome completo e e-mail institucional são obrigatórios.');
     }
 
+    if (trimmedName.length < 3) {
+      throw new Error('O nome completo deve conter no mínimo 3 caracteres.');
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(trimmedEmail)) {
+      throw new Error('O e-mail informado possui formato inválido.');
+    }
+
     if (!isSupabaseConfigured) {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
-
-    // 1. Verifica se já existe perfil com este e-mail em admin_profiles
-    const { data: existingProfiles, error: checkError } = await supabase
-      .from('admin_profiles')
-      .select('id, email')
-      .eq('email', trimmedEmail);
-
-    if (checkError) {
-      console.warn('Aviso ao consultar perfis existentes:', checkError.message);
-    } else if (existingProfiles && existingProfiles.length > 0) {
-      throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado para outro administrador.`);
-    }
-
-    // 2. Criação isolada da conta em auth.users
-    const isolatedClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    });
 
     const initialPassword = payload.password?.trim() || 'ArenaVoice@2025';
     if (initialPassword.length < 6) {
       throw new Error('A senha deve conter no mínimo 6 caracteres.');
     }
 
-    const { data: authData, error: authError } = await isolatedClient.auth.signUp({
-      email: trimmedEmail,
-      password: initialPassword,
-      options: {
-        data: {
+    // 1. Validação de Sessão e Papel do Solicitante (RBAC Obrigatório)
+    const { data: authUserData, error: authUserError } = await supabase.auth.getUser();
+    if (authUserError || !authUserData?.user) {
+      throw new Error('Sessão expirada ou não autenticada. Faça login novamente.');
+    }
+
+    const { data: callerProfile, error: callerProfileError } = await supabase
+      .from('admin_profiles')
+      .select('role, active')
+      .eq('id', authUserData.user.id)
+      .single();
+
+    if (
+      callerProfileError ||
+      !callerProfile ||
+      !callerProfile.active ||
+      callerProfile.role !== 'superadmin'
+    ) {
+      throw new Error('Acesso negado: Apenas superadministradores ativos possuem permissão para cadastrar novos usuários.');
+    }
+
+    // 2. Verifica se já existe perfil com este e-mail em admin_profiles
+    const { data: existingProfiles, error: checkError } = await supabase
+      .from('admin_profiles')
+      .select('id, email')
+      .eq('email', trimmedEmail);
+
+    if (!checkError && existingProfiles && existingProfiles.length > 0) {
+      throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado para outro administrador.`);
+    }
+
+    // 3. Tenta execução via Supabase Edge Function 'manage-admin-user'
+    try {
+      const { data: fnData, error: fnError } = await supabase.functions.invoke('manage-admin-user', {
+        body: {
+          action: 'create',
           name: trimmedName,
+          email: trimmedEmail,
+          password: initialPassword,
           role: payload.role,
+          active: payload.active !== undefined ? payload.active : true,
         },
-      },
-    });
+      });
 
-    if (authError) {
-      if (
-        authError.message.toLowerCase().includes('already registered') ||
-        authError.message.toLowerCase().includes('already exists')
-      ) {
-        throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado no sistema de autenticação.`);
+      if (!fnError && fnData?.success && fnData?.user) {
+        return fnData.user as AdminProfile;
       }
-      throw new Error('Não foi possível cadastrar as credenciais de acesso. Verifique os dados informados.');
+
+      if (fnError) {
+        const errorMsg = fnData?.error || fnError.message || '';
+        const isNotFound =
+          (fnError as any)?.status === 404 ||
+          errorMsg.toLowerCase().includes('not found') ||
+          errorMsg.toLowerCase().includes('failed to send a request') ||
+          errorMsg.toLowerCase().includes('functionsrelayerror');
+
+        // Se o erro foi de negócio (não 404), trata imediatamente
+        if (!isNotFound) {
+          if ((fnError as any)?.status === 429 || errorMsg.includes('429') || errorMsg.includes('rate limit')) {
+            throw new Error('Limite de solicitações atingido temporariamente. Aguarde alguns minutos ou contate o administrador do sistema.');
+          }
+          if ((fnError as any)?.status === 403 || errorMsg.includes('Acesso negado')) {
+            throw new Error('Acesso negado: Apenas superadministradores ativos possuem permissão para gerenciar usuários.');
+          }
+          if (errorMsg.includes('já está cadastrado') || errorMsg.includes('already registered')) {
+            throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado no sistema.`);
+          }
+          throw new Error(errorMsg || 'Erro ao processar criação de usuário na Edge Function.');
+        }
+      }
+    } catch (edgeErr: any) {
+      const msg = edgeErr.message || '';
+      if (
+        msg.includes('Limite de solicitações') ||
+        msg.includes('Acesso negado') ||
+        msg.includes('já está cadastrado')
+      ) {
+        throw edgeErr;
+      }
+      console.warn('Edge Function indisponível no projeto remoto. Executando fallback seguro via RPC PostgreSQL:', msg);
     }
 
-    // Se o Supabase Auth retornar usuário sem identities, o e-mail já existe
-    if (!authData?.user || (authData.user.identities && authData.user.identities.length === 0)) {
-      throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado no sistema.`);
-    }
-
-    const newUserId = authData.user.id;
-
-    // 3. Persistência do perfil em public.admin_profiles via RPC segura (SECURITY DEFINER)
+    // 4. Fallback Seguro: Criação atômica via RPC PostgreSQL admin_manage_profile (SECURITY DEFINER)
+    // Cria o usuário em auth.users com hash bcrypt e confirmação automática, e insere em public.admin_profiles
     const { data: rpcData, error: rpcError } = await supabase.rpc('admin_manage_profile', {
       p_action: 'create',
-      p_user_id: newUserId,
       p_name: trimmedName,
       p_email: trimmedEmail,
       p_role: payload.role,
       p_active: payload.active !== undefined ? payload.active : true,
+      p_password: initialPassword,
     });
 
     if (rpcError) {
       console.error('Falha na RPC admin_manage_profile:', rpcError);
-      // Tenta fallback com inserção direta em admin_profiles caso a RPC falhe
-      const { data: inserted, error: insertError } = await supabase
-        .from('admin_profiles')
-        .insert({
-          id: newUserId,
-          name: trimmedName,
-          email: trimmedEmail,
-          role: payload.role,
-          active: payload.active !== undefined ? payload.active : true,
-        })
-        .select('*')
-        .single();
 
-      if (insertError) {
-        throw new Error(`Falha ao registrar perfil administrativo: ${insertError.message}`);
+      if (rpcError.code === '42501' || rpcError.message.includes('Acesso negado')) {
+        throw new Error('Acesso negado: Apenas superadministradores ativos possuem permissão para cadastrar administradores.');
+      }
+      if (rpcError.message.includes('429') || rpcError.message.toLowerCase().includes('rate limit')) {
+        throw new Error('Limite de solicitações atingido temporariamente. Aguarde alguns minutos ou contate o administrador do sistema.');
+      }
+      if (rpcError.message.toLowerCase().includes('unique') || rpcError.message.toLowerCase().includes('already')) {
+        throw new Error(`O e-mail "${trimmedEmail}" já está cadastrado no sistema.`);
       }
 
-      return inserted as AdminProfile;
+      throw new Error(`Falha ao registrar usuário administrativo: ${rpcError.message}`);
     }
 
     if (rpcData && (rpcData as any).user) {
@@ -151,7 +194,7 @@ export const AdminUsersService = {
     }
 
     return {
-      id: newUserId,
+      id: (rpcData as any)?.id || `adm_${Date.now()}`,
       name: trimmedName,
       email: trimmedEmail,
       role: payload.role,
@@ -161,25 +204,50 @@ export const AdminUsersService = {
   },
 
   /**
-   * Atualiza perfil de um administrador
+   * Atualiza perfil de um administrador (incluindo redefinição de senha e alteração de papel)
    */
   async updateAdmin(userId: string, payload: UpdateAdminPayload): Promise<void> {
     if (!isSupabaseConfigured) {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
-    // 1. Tenta atualizar via RPC admin_manage_profile
+    // 1. Tenta Edge Function 'manage-admin-user'
+    try {
+      const { data: fnData, error: fnError } = await supabase.functions.invoke('manage-admin-user', {
+        body: {
+          action: 'update',
+          userId,
+          name: payload.name?.trim(),
+          role: payload.role,
+          active: payload.active,
+          password: payload.password?.trim(),
+        },
+      });
+
+      if (!fnError && fnData?.success) {
+        return;
+      }
+    } catch {
+      // Fallback para RPC PostgreSQL
+    }
+
+    // 2. Tenta via RPC admin_manage_profile
     const { error: rpcError } = await supabase.rpc('admin_manage_profile', {
       p_action: 'update',
       p_user_id: userId,
       p_name: payload.name?.trim(),
       p_role: payload.role,
       p_active: payload.active,
+      p_password: payload.password?.trim(),
     });
 
     if (!rpcError) return;
 
-    // 2. Fallback via update direto na tabela admin_profiles
+    if (rpcError.code === '42501' || rpcError.message.includes('Acesso negado')) {
+      throw new Error('Acesso negado: Apenas superadministradores ativos podem atualizar usuários.');
+    }
+
+    // 3. Fallback via update direto na tabela admin_profiles
     const updateFields: any = { updated_at: new Date().toISOString() };
     if (payload.name) updateFields.name = payload.name.trim();
     if (payload.role) updateFields.role = payload.role;
@@ -205,16 +273,41 @@ export const AdminUsersService = {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
-    // 1. Tenta via RPC admin_manage_profile
+    // 1. Tenta via Edge Function 'manage-admin-user'
+    try {
+      const { data: fnData, error: fnError } = await supabase.functions.invoke('manage-admin-user', {
+        body: {
+          action: 'toggle_active',
+          userId,
+          active: nextActive,
+        },
+      });
+
+      if (!fnError && fnData?.success) {
+        return nextActive;
+      }
+    } catch {
+      // Fallback para RPC
+    }
+
+    // 2. Tenta via RPC admin_manage_profile (especifica p_password para desambiguação exata da assinatura)
     const { error: rpcError } = await supabase.rpc('admin_manage_profile', {
       p_action: 'toggle_active',
       p_user_id: userId,
       p_active: nextActive,
+      p_password: null,
     });
 
     if (!rpcError) return nextActive;
 
-    // 2. Fallback direto
+    if (rpcError.code === '42501' || rpcError.message.includes('Acesso negado')) {
+      throw new Error('Acesso negado: Apenas superadministradores podem alterar a situação de contas.');
+    }
+    if (rpcError.code === '23514' || rpcError.message.includes('único')) {
+      throw new Error('Ação bloqueada: Não é permitido desativar o único Superadministrador ativo do sistema.');
+    }
+
+    // 3. Fallback direto
     const { error } = await supabase
       .from('admin_profiles')
       .update({ active: nextActive, updated_at: new Date().toISOString() })
@@ -235,15 +328,39 @@ export const AdminUsersService = {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
-    // 1. Tenta via RPC admin_manage_profile
+    // 1. Tenta via Edge Function 'manage-admin-user'
+    try {
+      const { data: fnData, error: fnError } = await supabase.functions.invoke('manage-admin-user', {
+        body: {
+          action: 'delete',
+          userId,
+        },
+      });
+
+      if (!fnError && fnData?.success) {
+        return;
+      }
+    } catch {
+      // Fallback para RPC
+    }
+
+    // 2. Tenta via RPC admin_manage_profile (especifica p_password para desambiguação exata da assinatura)
     const { error: rpcError } = await supabase.rpc('admin_manage_profile', {
       p_action: 'delete',
       p_user_id: userId,
+      p_password: null,
     });
 
     if (!rpcError) return;
 
-    // 2. Fallback direto: remove vínculos em event_admins e depois perfil
+    if (rpcError.code === '42501' || rpcError.message.includes('Acesso negado')) {
+      throw new Error('Acesso negado: Apenas superadministradores podem excluir usuários.');
+    }
+    if (rpcError.code === '23514' || rpcError.message.includes('único')) {
+      throw new Error('Ação bloqueada: Não é permitido excluir o único Superadministrador do sistema.');
+    }
+
+    // 3. Fallback direto: remove vínculos em event_admins e depois perfil
     await supabase.from('event_admins').delete().eq('user_id', userId);
 
     const { error } = await supabase
