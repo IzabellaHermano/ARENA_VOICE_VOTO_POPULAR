@@ -94,8 +94,8 @@ export const QuestionService = {
         }
 
         const { data, error } = await query;
-        if (!error && data && data.length > 0) {
-          return data.map((q: any) => ({
+        if (!error && data) {
+          const mapped = data.map((q: any) => ({
             id: q.id,
             eventId: q.event_id,
             title: q.title,
@@ -108,14 +108,8 @@ export const QuestionService = {
             createdAt: q.created_at,
             updatedAt: q.updated_at,
           }));
-        }
-
-        // Se o evento não possui perguntas cadastradas, tenta semear automaticamente os critérios padrão
-        if (!error && (!data || data.length === 0) && !includeInactive) {
-          const seeded = await this.ensureDefaultQuestions(eventId);
-          if (seeded && seeded.length > 0) {
-            return seeded;
-          }
+          this.saveLocalQuestions(eventId, mapped);
+          return mapped;
         }
       } catch (err) {
         console.warn('[QuestionService] Erro ao listar perguntas no Supabase:', err);
@@ -127,21 +121,27 @@ export const QuestionService = {
   },
 
   /**
-   * Garante que o evento possua critérios cadastrados no banco de dados.
-   * Se nenhum critério existir, cria automaticamente os 3 critérios oficiais para o evento.
+   * Garante que o evento possua critérios cadastrados no banco de dados na inicialização.
+   * Se o evento já foi inicializado anteriormente (ou teve critérios excluídos intencionalmente),
+   * a lista vazia é respeitada e os critérios padrão NÃO são recriados.
    */
-  async ensureDefaultQuestions(eventId: string): Promise<EventQuestion[]> {
+  async ensureDefaultQuestions(eventId: string, force = false): Promise<EventQuestion[]> {
     if (!eventId) return [];
+
+    const initKey = `arena_voice_questions_init_${eventId}`;
+    const isAlreadyInitialized = typeof window !== 'undefined' && localStorage.getItem(initKey) === 'true';
 
     if (isSupabaseConfigured) {
       try {
-        const { data: existing } = await supabase
+        const { data: existing, error: selErr } = await supabase
           .from('event_questions')
           .select('*')
           .eq('event_id', eventId)
           .order('position', { ascending: true });
 
-        if (existing && existing.length > 0) {
+        // Se já existem critérios cadastrados no banco de dados, marca como inicializado e retorna
+        if (!selErr && existing && existing.length > 0) {
+          if (typeof window !== 'undefined') localStorage.setItem(initKey, 'true');
           return existing.map((q: any) => ({
             id: q.id,
             eventId: q.event_id,
@@ -157,7 +157,12 @@ export const QuestionService = {
           }));
         }
 
-        // Tenta criar os 3 critérios padrão
+        // Se o evento já foi inicializado no passado (ou seja, critérios foram intencionalmente removidos pelo admin), NÃO recriar
+        if (isAlreadyInitialized && !force) {
+          return [];
+        }
+
+        // Primeira inicialização do evento: cria os 3 critérios padrão da CPTM
         const defaults = [
           {
             title: 'Nível de Inovação',
@@ -176,29 +181,46 @@ export const QuestionService = {
           },
         ];
 
-        const createdQuestions: EventQuestion[] = [];
-        for (const def of defaults) {
-          try {
-            const q = await this.createQuestion(eventId, {
+        const { data: inserted, error: insErr } = await supabase
+          .from('event_questions')
+          .insert(
+            defaults.map((def) => ({
+              event_id: eventId,
               title: def.title,
               description: def.description,
               position: def.position,
               active: true,
-            });
-            createdQuestions.push(q);
-          } catch (e) {
-            console.warn(`[ensureDefaultQuestions] Falha ao criar critério "${def.title}":`, e);
-          }
-        }
+              required: true,
+              min_score: 1,
+              max_score: 5,
+            }))
+          )
+          .select();
 
-        if (createdQuestions.length > 0) {
-          return createdQuestions;
+        if (!insErr && inserted && inserted.length > 0) {
+          if (typeof window !== 'undefined') localStorage.setItem(initKey, 'true');
+          const mapped = inserted.map((q: any) => ({
+            id: q.id,
+            eventId: q.event_id,
+            title: q.title,
+            description: q.description || '',
+            position: q.position,
+            active: q.active,
+            required: q.required ?? true,
+            minScore: q.min_score ?? 1,
+            maxScore: q.max_score ?? 5,
+            createdAt: q.created_at,
+            updatedAt: q.updated_at,
+          }));
+          this.saveLocalQuestions(eventId, mapped);
+          return mapped;
         }
       } catch (err) {
         console.warn('[QuestionService] Erro ao garantir perguntas padrão:', err);
       }
     }
 
+    if (typeof window !== 'undefined') localStorage.setItem(initKey, 'true');
     return this.getLocalQuestions(eventId, false);
   },
 
@@ -372,27 +394,77 @@ export const QuestionService = {
   },
 
   /**
-   * Alterna o status ativo/inativo de uma pergunta
+   * Alterna o status ativo/inativo de uma pergunta.
+   * Permitido para Superadmin, Admin e Operador autorizado.
    */
   async toggleActive(eventId: string, questionId: string, currentActive: boolean): Promise<boolean> {
     const nextActive = !currentActive;
 
     if (isSupabaseConfigured) {
+      let updatedRemotely = false;
+
+      // 1. Tenta via RPC dedicada toggle_event_question_active
       try {
-        const { data: rpcData, error: rpcErr } = await supabase.rpc('manage_event_question', {
-          p_action: 'toggle_active',
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('toggle_event_question_active', {
           p_event_id: eventId,
           p_question_id: questionId,
           p_active: nextActive,
         });
 
         if (!rpcErr && rpcData?.success) {
-          this.updateLocalActiveState(eventId, questionId, nextActive);
-          return nextActive;
+          updatedRemotely = true;
         }
-      } catch (err) {
-        console.warn('[QuestionService] Falha ao alternar status no Supabase:', err);
+      } catch {
+        // Tenta fallback
       }
+
+      // 2. Tenta via RPC manage_event_question
+      if (!updatedRemotely) {
+        try {
+          const { data: rpcData2, error: rpcErr2 } = await supabase.rpc('manage_event_question', {
+            p_action: 'toggle_active',
+            p_event_id: eventId,
+            p_question_id: questionId,
+            p_active: nextActive,
+          });
+
+          if (!rpcErr2 && rpcData2?.success) {
+            updatedRemotely = true;
+          }
+        } catch {
+          // Tenta fallback direto
+        }
+      }
+
+      // 3. Fallback: Atualização direta na tabela via RLS
+      if (!updatedRemotely) {
+        const { data, error } = await supabase
+          .from('event_questions')
+          .update({
+            active: nextActive,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', questionId)
+          .eq('event_id', eventId)
+          .select('id, active')
+          .maybeSingle();
+
+        if (error) {
+          console.error('[QuestionService] Erro ao alternar status no Supabase:', error);
+          throw new Error('Você não possui permissão para alterar o status desta pergunta.');
+        }
+
+        if (data) {
+          updatedRemotely = true;
+        }
+      }
+
+      if (!updatedRemotely) {
+        throw new Error('Não foi possível alterar o status da pergunta. Verifique suas permissões.');
+      }
+
+      this.updateLocalActiveState(eventId, questionId, nextActive);
+      return nextActive;
     }
 
     this.updateLocalActiveState(eventId, questionId, nextActive);
@@ -400,12 +472,37 @@ export const QuestionService = {
   },
 
   /**
-   * Exclui ou arquiva uma pergunta
+   * Exclui uma pergunta permanentemente.
+   * Se houver votos associados, a exclusão física é bloqueada para preservar o histórico.
    */
   async deleteQuestion(eventId: string, questionId: string): Promise<void> {
     if (!eventId || !questionId) throw new Error('ID do evento e da pergunta são obrigatórios.');
 
     if (isSupabaseConfigured) {
+      // 1. Validação de integridade histórica: verifica se já existem votos associados
+      try {
+        const { count, error: countErr } = await supabase
+          .from('vote_answers')
+          .select('id', { count: 'exact', head: true })
+          .eq('question_id', questionId);
+
+        if (!countErr && typeof count === 'number' && count > 0) {
+          throw new Error(
+            'Não é possível excluir esta pergunta pois ela já possui avaliações registradas em rodadas anteriores. Desative a pergunta para retirá-la das próximas votações sem comprometer o histórico.'
+          );
+        }
+      } catch (checkErr: any) {
+        if (
+          checkErr.message?.includes('avaliações registradas') ||
+          checkErr.message?.includes('votos registrados')
+        ) {
+          throw checkErr;
+        }
+      }
+
+      let deletedRemotely = false;
+
+      // 2. Tenta via RPC manage_event_question
       try {
         const { data: rpcData, error: rpcErr } = await supabase.rpc('manage_event_question', {
           p_action: 'delete',
@@ -414,19 +511,67 @@ export const QuestionService = {
         });
 
         if (!rpcErr && rpcData?.success) {
-          this.removeLocalQuestion(eventId, questionId);
-          return;
+          deletedRemotely = true;
+        } else if (rpcErr) {
+          if (rpcErr.message?.includes('votos registrados')) {
+            throw new Error(
+              'Não é possível excluir esta pergunta pois ela já possui avaliações registradas em rodadas anteriores. Desative a pergunta para retirá-la das próximas votações.'
+            );
+          }
+        }
+      } catch (rpcExc: any) {
+        if (rpcExc.message?.includes('avaliações registradas') || rpcExc.message?.includes('votos registrados')) {
+          throw rpcExc;
+        }
+      }
+
+      // 3. Fallback: Exclusão direta na tabela public.event_questions respeitando RLS
+      if (!deletedRemotely) {
+        const { data: delData, error: delErr } = await supabase
+          .from('event_questions')
+          .delete()
+          .eq('id', questionId)
+          .eq('event_id', eventId)
+          .select('id');
+
+        if (delErr) {
+          console.error('[QuestionService] Erro ao excluir no Supabase:', delErr);
+          if (delErr.code === '23503') {
+            throw new Error(
+              'Não é possível excluir esta pergunta pois existem votos vinculados. Desative a pergunta para retirá-la das próximas votações.'
+            );
+          }
+          if (delErr.code === '42501') {
+            throw new Error('Você não possui permissão para realizar esta operação.');
+          }
+          throw new Error('Não foi possível excluir a pergunta. Tente novamente.');
         }
 
-        if (rpcErr && rpcErr.message?.includes('votos registrados')) {
-          throw new Error(rpcErr.message);
+        if (delData && delData.length > 0) {
+          deletedRemotely = true;
+        } else {
+          // Verifica se a pergunta ainda existe (o que indicaria bloqueio por RLS)
+          const { data: checkExists } = await supabase
+            .from('event_questions')
+            .select('id')
+            .eq('id', questionId)
+            .maybeSingle();
+
+          if (checkExists) {
+            throw new Error('Você não possui permissão para realizar esta operação.');
+          }
+          // Se não existia mais no banco, consideramos removida
+          deletedRemotely = true;
         }
-      } catch (err: any) {
-        if (err.message?.includes('votos registrados')) {
-          throw err;
-        }
-        console.warn('[QuestionService] Erro na exclusão remota, aplicando localmente:', err);
       }
+
+      if (!deletedRemotely) {
+        throw new Error('Não foi possível excluir a pergunta. Tente novamente.');
+      }
+
+      // 4. Somente após a confirmação real no banco, remove do cache local
+      this.removeLocalQuestion(eventId, questionId);
+      return;
     }
 
     this.removeLocalQuestion(eventId, questionId);
@@ -523,7 +668,7 @@ export const QuestionService = {
   getLocalQuestions(eventId: string, includeInactive = false): EventQuestion[] {
     try {
       const raw = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${eventId}`);
-      if (raw) {
+      if (raw !== null) {
         const list: EventQuestion[] = JSON.parse(raw);
         const filtered = includeInactive ? list : list.filter((q) => q.active);
         return filtered.sort((a, b) => a.position - b.position);
@@ -532,13 +677,8 @@ export const QuestionService = {
       // Ignora erro de JSON
     }
 
-    // Inicializa com as 3 perguntas oficiais da CPTM se for o evento oficial ou primeiro acesso
-    const defaultList: EventQuestion[] = DEFAULT_CRITERIA_QUESTIONS.map((q) => ({
-      ...q,
-      eventId,
-    }));
-    this.saveLocalQuestions(eventId, defaultList);
-    return defaultList;
+    // Se a chave não existe no localStorage, respeita a lista vazia
+    return [];
   },
 
   saveLocalQuestions(eventId: string, list: EventQuestion[]): void {

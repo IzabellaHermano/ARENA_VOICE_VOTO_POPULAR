@@ -24,7 +24,7 @@ import {
 
 export const AdminQuestionsPage: React.FC = () => {
   const navigate = useNavigate();
-  const { currentEventId, currentEvent, clearSelectedEvent, isEventAdmin } = useAdminEvent();
+  const { currentEventId, currentEvent, clearSelectedEvent, isEventAdmin, isEventOperator } = useAdminEvent();
 
   const [questions, setQuestions] = useState<EventQuestion[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -88,7 +88,7 @@ export const AdminQuestionsPage: React.FC = () => {
   // Abertura do Modal para Criação
   const handleOpenCreateModal = () => {
     if (!isEventAdmin) {
-      setErrorMessage('Operação não permitida: Apenas administradores do evento podem cadastrar critérios.');
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
       return;
     }
     setEditingQuestion(null);
@@ -102,7 +102,7 @@ export const AdminQuestionsPage: React.FC = () => {
   // Abertura do Modal para Edição
   const handleOpenEditModal = (q: EventQuestion) => {
     if (!isEventAdmin) {
-      setErrorMessage('Operação não permitida: Apenas administradores do evento podem editar critérios.');
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
       return;
     }
     setEditingQuestion(q);
@@ -118,7 +118,7 @@ export const AdminQuestionsPage: React.FC = () => {
     e.preventDefault();
     if (!currentEventId || !modalTitle.trim()) return;
     if (!isEventAdmin) {
-      setErrorMessage('Operação não permitida: Apenas administradores do evento podem salvar alterações.');
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
       return;
     }
 
@@ -135,7 +135,7 @@ export const AdminQuestionsPage: React.FC = () => {
           active: modalActive,
         };
         await QuestionService.updateQuestion(currentEventId, editingQuestion.id, payload);
-        setSuccessMessage(`Critério "${modalTitle.trim()}" atualizado com sucesso.`);
+        setSuccessMessage('Pergunta atualizada com sucesso.');
       } else {
         // Criação
         const payload: CreateQuestionPayload = {
@@ -145,7 +145,7 @@ export const AdminQuestionsPage: React.FC = () => {
           active: modalActive,
         };
         await QuestionService.createQuestion(currentEventId, payload);
-        setSuccessMessage(`Novo critério "${modalTitle.trim()}" cadastrado com sucesso.`);
+        setSuccessMessage('Pergunta cadastrada com sucesso.');
       }
 
       setIsModalOpen(false);
@@ -157,11 +157,11 @@ export const AdminQuestionsPage: React.FC = () => {
     }
   };
 
-  // Alternar Ativo/Inativo
+  // Alternar Ativo/Inativo (Permitido para Superadmin, Admin e Operador)
   const handleToggleActive = async (q: EventQuestion) => {
     if (!currentEventId) return;
-    if (!isEventAdmin) {
-      setErrorMessage('Operação não permitida: Apenas administradores do evento podem alterar o status de critérios.');
+    if (!isEventAdmin && !isEventOperator) {
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
       return;
     }
     try {
@@ -169,18 +169,19 @@ export const AdminQuestionsPage: React.FC = () => {
       setQuestions((prev) =>
         prev.map((item) => (item.id === q.id ? { ...item, active: nextActive } : item))
       );
-      setSuccessMessage(
-        `Critério "${q.title}" ${nextActive ? 'ativado' : 'desativado'} para votações.`
-      );
+      setSuccessMessage(nextActive ? 'Pergunta ativada.' : 'Pergunta desativada.');
     } catch (err: any) {
       setErrorMessage(handleUserError(err, { operation: 'Alterar Status do Critério', eventId: currentEventId }));
     }
   };
 
-  // Mover para Cima
+  // Mover para Cima (Exclusivo para Admin)
   const handleMoveUp = async (index: number) => {
     if (index === 0 || !currentEventId) return;
-    if (!isEventAdmin) return;
+    if (!isEventAdmin) {
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
+      return;
+    }
     const newList = [...questions];
     const temp = newList[index - 1];
     newList[index - 1] = newList[index];
@@ -198,10 +199,13 @@ export const AdminQuestionsPage: React.FC = () => {
     }
   };
 
-  // Mover para Baixo
+  // Mover para Baixo (Exclusivo para Admin)
   const handleMoveDown = async (index: number) => {
     if (index === questions.length - 1 || !currentEventId) return;
-    if (!isEventAdmin) return;
+    if (!isEventAdmin) {
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
+      return;
+    }
     const newList = [...questions];
     const temp = newList[index + 1];
     newList[index + 1] = newList[index];
@@ -223,14 +227,14 @@ export const AdminQuestionsPage: React.FC = () => {
   const handleConfirmDelete = async () => {
     if (!currentEventId || !deleteModal.question) return;
     if (!isEventAdmin) {
-      setErrorMessage('Operação não permitida: Apenas administradores do evento podem excluir critérios.');
+      setErrorMessage('Você não possui permissão para realizar esta operação.');
       return;
     }
     setDeleteModal((prev) => ({ ...prev, isDeleting: true }));
 
     try {
       await QuestionService.deleteQuestion(currentEventId, deleteModal.question.id);
-      setSuccessMessage(`Pergunta "${deleteModal.question.title}" removida.`);
+      setSuccessMessage('Pergunta excluída com sucesso.');
       setDeleteModal({ isOpen: false, question: null, isDeleting: false });
       await loadQuestions();
     } catch (err: any) {
@@ -295,13 +299,13 @@ export const AdminQuestionsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Alerta de Modo Operador (Somente Leitura) */}
-      {!isEventAdmin && (
+      {/* Alerta de Modo Operador */}
+      {!isEventAdmin && isEventOperator && (
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-3 shadow-md">
           <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
           <div className="leading-relaxed">
-            <span className="font-bold text-amber-200">Modo Somente Leitura (Operador):</span>{' '}
-            Você pode consultar os critérios e perguntas configurados para este evento. Apenas o Administrador do evento possui autorização para criar, alterar a ordem ou remover critérios de avaliação.
+            <span className="font-bold text-amber-200">Modo Operador:</span>{' '}
+            Você pode consultar e ativar ou desativar os critérios para a votação deste evento. Apenas Administradores podem criar, editar títulos/descrições, reordenar ou excluir perguntas de avaliação.
           </div>
         </div>
       )}
@@ -357,13 +361,15 @@ export const AdminQuestionsPage: React.FC = () => {
             <p className="text-xs max-w-md mx-auto">
               Clique em &quot;Nova Pergunta&quot; para definir as perguntas que os eleitores responderão durante a votação.
             </p>
-            <button
-              onClick={handleOpenCreateModal}
-              className="mt-2 px-4 py-2 rounded-xl bg-arena-red hover:bg-red-700 text-white font-bold text-xs inline-flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              Cadastrar Primeiro Critério
-            </button>
+            {isEventAdmin && (
+              <button
+                onClick={handleOpenCreateModal}
+                className="mt-2 px-4 py-2 rounded-xl bg-arena-red hover:bg-red-700 text-white font-bold text-xs inline-flex items-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                Cadastrar Primeiro Critério
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
@@ -420,10 +426,10 @@ export const AdminQuestionsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Ações e Reordenação (Exclusivo para Administrador) */}
-                  {isEventAdmin && (
-                    <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-                      {/* Botões de Reordenação */}
+                  {/* Ações e Reordenação: Ativação para Admin e Operador; Reordenação/Edição/Exclusão exclusivo para Admin */}
+                  <div className="flex items-center gap-2 self-end md:self-center shrink-0">
+                    {/* Botões de Reordenação - Exclusivo para Administrador */}
+                    {isEventAdmin && (
                       <div className="flex items-center border border-arena-border rounded-lg overflow-hidden bg-black/40 mr-2">
                         <button
                           type="button"
@@ -444,8 +450,10 @@ export const AdminQuestionsPage: React.FC = () => {
                           <ArrowDown className="w-4 h-4" />
                         </button>
                       </div>
+                    )}
 
-                      {/* Botão de Ativar / Desativar */}
+                    {/* Botão de Ativar / Desativar - Permitido para Administrador e Operador */}
+                    {(isEventAdmin || isEventOperator) && (
                       <button
                         type="button"
                         onClick={() => handleToggleActive(q)}
@@ -458,8 +466,10 @@ export const AdminQuestionsPage: React.FC = () => {
                       >
                         {q.active ? 'Desativar' : 'Ativar'}
                       </button>
+                    )}
 
-                      {/* Botão de Edição */}
+                    {/* Botão de Edição - Exclusivo para Administrador */}
+                    {isEventAdmin && (
                       <button
                         type="button"
                         onClick={() => handleOpenEditModal(q)}
@@ -468,8 +478,10 @@ export const AdminQuestionsPage: React.FC = () => {
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
+                    )}
 
-                      {/* Botão de Exclusão */}
+                    {/* Botão de Exclusão - Exclusivo para Administrador */}
+                    {isEventAdmin && (
                       <button
                         type="button"
                         onClick={() => setDeleteModal({ isOpen: true, question: q, isDeleting: false })}
@@ -478,8 +490,8 @@ export const AdminQuestionsPage: React.FC = () => {
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}

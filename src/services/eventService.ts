@@ -1510,11 +1510,6 @@ export const EventService = {
    */
   async openRound(eventId: string, projectId: string, durationSeconds?: number) {
     if (isSupabaseConfigured) {
-      // Garante que o evento possua critérios cadastrados com IDs reais antes de abrir a rodada
-      await QuestionService.ensureDefaultQuestions(eventId).catch((err: any) => {
-        console.warn('[openRound] Aviso ao verificar critérios do evento:', err);
-      });
-
       const payload: Record<string, any> = {
         p_event_id: eventId,
         p_project_id: projectId,
