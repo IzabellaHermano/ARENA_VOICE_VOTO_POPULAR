@@ -19,6 +19,9 @@ import {
   AlertTriangle,
   Check,
   UserX,
+  Lock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { AdminActionButton } from '@/components/admin';
 import { AdminProfile, EventAdminAssignment } from '@/types/supabase';
@@ -49,6 +52,15 @@ export const AdminUsersPage: React.FC = () => {
   const [createRole, setCreateRole] = useState<'superadmin' | 'admin' | 'operator'>('admin');
   const [createActive, setCreateActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Estado do Modal de Redefinição de Senha
+  const [selectedUserForPasswordReset, setSelectedUserForPasswordReset] = useState<AdminProfile | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [resetPasswordModalError, setResetPasswordModalError] = useState<string | null>(null);
 
   // Estado do Modal de Vínculo de Eventos
   const [selectedAdminForEvents, setSelectedAdminForEvents] = useState<AdminProfile | null>(null);
@@ -154,28 +166,86 @@ export const AdminUsersPage: React.FC = () => {
     }
   };
 
-  const handleResetPassword = async (targetAdmin: AdminProfile) => {
-    const defaultPwd = 'ArenaVoice@2025';
-    const newPwd = window.prompt(
-      `Defina uma nova senha para o usuário "${targetAdmin.name}" (mínimo 6 caracteres):`,
-      defaultPwd
-    );
-
-    if (newPwd === null) return; // cancelou
-
-    const trimmedPwd = newPwd.trim();
-    if (trimmedPwd.length < 6) {
-      setFeedbackError('A nova senha deve conter no mínimo 6 caracteres.');
+  const handleOpenResetPasswordModal = (targetAdmin: AdminProfile) => {
+    if (targetAdmin.id === adminUser?.uid) {
+      setFeedbackError('Você não pode redefinir a sua própria senha por meio desta ação administrativa.');
       return;
     }
 
     setFeedbackError(null);
     setFeedbackSuccess(null);
+    setSelectedUserForPasswordReset(targetAdmin);
+    setNewPassword('');
+    setConfirmPassword('');
+    setShowNewPassword(false);
+    setShowConfirmPassword(false);
+    setResetPasswordModalError(null);
+  };
+
+  const handleCloseResetPasswordModal = () => {
+    if (isResettingPassword) return;
+    setSelectedUserForPasswordReset(null);
+    setNewPassword('');
+    setConfirmPassword('');
+    setShowNewPassword(false);
+    setShowConfirmPassword(false);
+    setResetPasswordModalError(null);
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedUserForPasswordReset) return;
+
+    setResetPasswordModalError(null);
+
+    // Validação 1: Não aceitar campos vazios
+    if (!newPassword || !confirmPassword) {
+      setResetPasswordModalError('Por favor, preencha a nova senha e a confirmação.');
+      return;
+    }
+
+    // Validação 2: Não aceitar senhas com espaços no início ou no final
+    if (newPassword !== newPassword.trim() || confirmPassword !== confirmPassword.trim()) {
+      setResetPasswordModalError('A senha não pode conter espaços no início ou no final.');
+      return;
+    }
+
+    // Validação 3: Mínimo de 8 caracteres
+    if (newPassword.length < 8) {
+      setResetPasswordModalError('A nova senha deve conter no mínimo 8 caracteres.');
+      return;
+    }
+
+    // Validação 4: Exigir confirmação idêntica à nova senha
+    if (newPassword !== confirmPassword) {
+      setResetPasswordModalError('A confirmação da nova senha não confere. Verifique os campos.');
+      return;
+    }
+
+    // Validação 5: Proteção de sessão própria
+    if (selectedUserForPasswordReset.id === adminUser?.uid) {
+      setResetPasswordModalError('Você não pode alterar a sua própria senha por meio desta ação.');
+      return;
+    }
+
+    setIsResettingPassword(true);
     try {
-      await AdminUsersService.updateAdmin(targetAdmin.id, { password: trimmedPwd });
-      setFeedbackSuccess(`Senha do usuário "${targetAdmin.name}" redefinida com sucesso.`);
+      await AdminUsersService.updateAdmin(selectedUserForPasswordReset.id, {
+        password: newPassword,
+      });
+
+      setFeedbackSuccess('Senha do usuário atualizada com sucesso.');
+      setSelectedUserForPasswordReset(null);
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
     } catch (err: any) {
-      setFeedbackError(handleUserError(err, { operation: 'Redefinir Senha do Usuário' }));
+      setResetPasswordModalError(
+        'Não foi possível atualizar a senha. Verifique sua conexão e tente novamente.'
+      );
+    } finally {
+      setIsResettingPassword(false);
     }
   };
 
@@ -739,9 +809,18 @@ export const AdminUsersPage: React.FC = () => {
                             {/* Redefinir Senha */}
                             <button
                               type="button"
-                              onClick={() => handleResetPassword(adm)}
-                              title="Redefinir senha de acesso"
-                              className="p-2 rounded-xl border border-arena-border text-gray-400 hover:text-arena-blue hover:border-arena-blue/50 hover:bg-arena-blue/10 transition-colors"
+                              onClick={() => handleOpenResetPasswordModal(adm)}
+                              disabled={isCurrentLoggedUser}
+                              title={
+                                isCurrentLoggedUser
+                                  ? 'Você não pode redefinir sua própria senha por este painel'
+                                  : 'Redefinir senha de acesso'
+                              }
+                              className={`p-2 rounded-xl border transition-colors ${
+                                isCurrentLoggedUser
+                                  ? 'opacity-30 cursor-not-allowed border-arena-border text-gray-600'
+                                  : 'border-arena-border text-gray-400 hover:text-arena-blue hover:border-arena-blue/50 hover:bg-arena-blue/10'
+                              }`}
                             >
                               <KeyRound className="w-4 h-4" />
                             </button>
@@ -1224,6 +1303,175 @@ export const AdminUsersPage: React.FC = () => {
                 Concluir
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. Modal de Redefinição de Senha de Usuários */}
+      {selectedUserForPasswordReset && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-arena-card border border-arena-blue/40 rounded-3xl p-6 sm:p-8 shadow-2xl relative transition-all">
+            {/* Botão Fechar */}
+            <button
+              type="button"
+              disabled={isResettingPassword}
+              onClick={handleCloseResetPasswordModal}
+              className="absolute right-4 top-4 text-gray-400 hover:text-white p-1 rounded-lg hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Cabeçalho */}
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-10 h-10 rounded-2xl bg-arena-blue/15 border border-arena-blue/30 flex items-center justify-center text-arena-blue shrink-0 shadow-sm">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-white">Redefinir senha</h3>
+                <p className="text-xs text-gray-400">Defina uma nova credencial de acesso para o usuário</p>
+              </div>
+            </div>
+
+            {/* Identificação do Usuário Selecionado */}
+            <div className="my-5 p-3.5 rounded-2xl bg-arena-black/70 border border-arena-border/80 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-gray-400 font-semibold shrink-0">Usuário:</span>
+                <span className="text-white font-bold truncate max-w-[240px]">
+                  {selectedUserForPasswordReset.name}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-gray-400 font-semibold shrink-0">E-mail:</span>
+                <span className="text-gray-300 font-mono text-[11px] truncate max-w-[240px]">
+                  {selectedUserForPasswordReset.email}
+                </span>
+              </div>
+            </div>
+
+            {/* Feedback de Erro do Modal */}
+            {resetPasswordModalError && (
+              <div className="mb-4 p-3 rounded-xl bg-arena-red/15 border border-arena-red/40 text-arena-red text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{resetPasswordModalError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+              {/* Campo 1 — Nova Senha */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-300 mb-1.5">
+                  Nova Senha
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    value={newPassword}
+                    disabled={isResettingPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Digite a nova senha"
+                    autoFocus
+                    required
+                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-10 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-blue transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={isResettingPassword}
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white p-1 rounded transition-colors disabled:opacity-30"
+                    title={showNewPassword ? 'Ocultar senha' : 'Exibir senha'}
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {/* Requisitos da Senha */}
+                <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                  <span
+                    className={
+                      newPassword.length === 0
+                        ? 'text-gray-500'
+                        : newPassword.length >= 8
+                        ? 'text-arena-green font-semibold'
+                        : 'text-amber-400 font-semibold'
+                    }
+                  >
+                    • Mínimo de 8 caracteres {newPassword.length > 0 && `(${newPassword.length}/8)`}
+                  </span>
+                  {newPassword.length > 0 && (newPassword.startsWith(' ') || newPassword.endsWith(' ')) && (
+                    <span className="text-arena-red font-semibold">Sem espaços nas pontas</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Campo 2 — Confirmar Nova Senha */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-300 mb-1.5">
+                  Confirmar Nova Senha
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    disabled={isResettingPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirme a nova senha"
+                    required
+                    className="w-full bg-arena-black border border-arena-border rounded-xl pl-10 pr-10 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-arena-blue transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={isResettingPassword}
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white p-1 rounded transition-colors disabled:opacity-30"
+                    title={showConfirmPassword ? 'Ocultar senha' : 'Exibir senha'}
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {/* Validador de Coincidência */}
+                {confirmPassword.length > 0 && (
+                  <div className="mt-1.5 text-[10px]">
+                    {confirmPassword === newPassword ? (
+                      <span className="text-arena-green font-bold flex items-center gap-1">
+                        <Check className="w-3 h-3" /> Senhas coincidem
+                      </span>
+                    ) : (
+                      <span className="text-arena-red font-bold">
+                        As senhas não coincidem
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Botões de Ação */}
+              <div className="flex items-center gap-3 pt-3">
+                <AdminActionButton
+                  type="button"
+                  variant="secondary"
+                  disabled={isResettingPassword}
+                  onClick={handleCloseResetPasswordModal}
+                  className="w-1/2 py-3 text-xs"
+                >
+                  Cancelar
+                </AdminActionButton>
+
+                <AdminActionButton
+                  type="submit"
+                  variant="danger"
+                  isLoading={isResettingPassword}
+                  disabled={isResettingPassword}
+                  className="w-1/2 py-3 text-xs"
+                >
+                  {isResettingPassword ? 'Atualizando senha...' : 'Redefinir Senha'}
+                </AdminActionButton>
+              </div>
+            </form>
           </div>
         </div>
       )}

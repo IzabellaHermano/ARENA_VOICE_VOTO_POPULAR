@@ -203,6 +203,27 @@ serve(async (req: Request) => {
           );
         }
 
+        // Validação de alteração de senha
+        if (password) {
+          if (userId === callerUser.id) {
+            return new Response(
+              JSON.stringify({
+                error: "Operação inválida: Não é permitido redefinir a própria senha através do painel de usuários.",
+              }),
+              { status: 400, headers: corsHeaders }
+            );
+          }
+
+          if (password.length < 8 || password !== password.trim()) {
+            return new Response(
+              JSON.stringify({
+                error: "A nova senha deve conter no mínimo 8 caracteres e não pode conter espaços no início ou no final.",
+              }),
+              { status: 400, headers: corsHeaders }
+            );
+          }
+        }
+
         const updates: Record<string, any> = {
           updated_at: new Date().toISOString(),
         };
@@ -210,32 +231,34 @@ serve(async (req: Request) => {
         if (role) updates.role = role;
         if (active !== undefined) updates.active = active;
 
-        // Atualiza admin_profiles
-        const { error: updateProfileError } = await adminClient
-          .from("admin_profiles")
-          .update(updates)
-          .eq("id", userId);
+        // Atualiza admin_profiles se houver campos de perfil
+        if (name || role || active !== undefined) {
+          const { error: updateProfileError } = await adminClient
+            .from("admin_profiles")
+            .update(updates)
+            .eq("id", userId);
 
-        if (updateProfileError) {
-          return new Response(
-            JSON.stringify({ error: updateProfileError.message }),
-            { status: 400, headers: corsHeaders }
-          );
+          if (updateProfileError) {
+            return new Response(
+              JSON.stringify({ error: "Não foi possível atualizar o perfil do usuário." }),
+              { status: 400, headers: corsHeaders }
+            );
+          }
         }
 
-        // Se senha for fornecida, atualiza no Supabase Auth
+        // Se senha for fornecida, atualiza com segurança no Supabase Auth
         if (password) {
           const { error: pwdError } =
             await adminClient.auth.admin.updateUserById(userId, {
-              password,
+              password: password.trim(),
             });
+
           if (pwdError) {
             return new Response(
               JSON.stringify({
-                warning: "Perfil atualizado, mas houve erro ao redefinir senha.",
-                details: pwdError.message,
+                error: "Não foi possível atualizar a senha. Verifique sua conexão e tente novamente.",
               }),
-              { status: 200, headers: corsHeaders }
+              { status: 400, headers: corsHeaders }
             );
           }
         }

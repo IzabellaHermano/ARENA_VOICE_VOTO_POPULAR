@@ -211,6 +211,32 @@ export const AdminUsersService = {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
+    if (!userId) {
+      throw new Error('Identificador do usuário é obrigatório.');
+    }
+
+    // Validações de segurança para redefinição de senha
+    if (payload.password !== undefined) {
+      const rawPassword = payload.password;
+      if (!rawPassword || rawPassword.trim().length === 0) {
+        throw new Error('A nova senha não pode ser vazia.');
+      }
+      if (rawPassword !== rawPassword.trim()) {
+        throw new Error('A nova senha não pode conter espaços no início ou no final.');
+      }
+      if (rawPassword.length < 8) {
+        throw new Error('A nova senha deve conter no mínimo 8 caracteres.');
+      }
+
+      // Impede redefinir a própria senha através desta ação administrativa
+      const { data: { user: currentUser } } = await supabase.auth.getUser();
+      if (currentUser && currentUser.id === userId) {
+        throw new Error('Operação inválida: Não é permitido redefinir a própria senha por este painel.');
+      }
+    }
+
+    const trimmedPassword = payload.password ? payload.password.trim() : undefined;
+
     // 1. Tenta Edge Function 'manage-admin-user'
     try {
       const { data: fnData, error: fnError } = await supabase.functions.invoke('manage-admin-user', {
@@ -220,25 +246,50 @@ export const AdminUsersService = {
           name: payload.name?.trim(),
           role: payload.role,
           active: payload.active,
-          password: payload.password?.trim(),
+          password: trimmedPassword,
         },
       });
 
       if (!fnError && fnData?.success) {
         return;
       }
-    } catch {
-      // Fallback para RPC PostgreSQL
+
+      if (fnError) {
+        const errorMsg = fnData?.error || fnError.message || '';
+        const isNotFound =
+          (fnError as any)?.status === 404 ||
+          errorMsg.toLowerCase().includes('not found') ||
+          errorMsg.toLowerCase().includes('failed to send a request') ||
+          errorMsg.toLowerCase().includes('functionsrelayerror');
+
+        if (!isNotFound) {
+          if ((fnError as any)?.status === 403 || errorMsg.includes('Acesso negado')) {
+            throw new Error('Acesso negado: Você não possui permissão para atualizar este usuário.');
+          }
+          throw new Error(errorMsg || 'Não foi possível atualizar a senha. Verifique sua conexão e tente novamente.');
+        }
+      }
+    } catch (edgeErr: any) {
+      const msg = edgeErr.message || '';
+      if (
+        msg.includes('Acesso negado') ||
+        msg.includes('Operação inválida') ||
+        msg.includes('mínimo 8 caracteres') ||
+        msg.includes('não pode conter espaços')
+      ) {
+        throw edgeErr;
+      }
+      console.warn('Edge Function indisponível para atualização. Executando fallback via RPC PostgreSQL:', msg);
     }
 
     // 2. Tenta via RPC admin_manage_profile
     const { error: rpcError } = await supabase.rpc('admin_manage_profile', {
       p_action: 'update',
       p_user_id: userId,
-      p_name: payload.name?.trim(),
-      p_role: payload.role,
-      p_active: payload.active,
-      p_password: payload.password?.trim(),
+      p_name: payload.name?.trim() || null,
+      p_role: payload.role || null,
+      p_active: payload.active !== undefined ? payload.active : null,
+      p_password: trimmedPassword || null,
     });
 
     if (!rpcError) return;
@@ -247,7 +298,12 @@ export const AdminUsersService = {
       throw new Error('Acesso negado: Apenas superadministradores ativos podem atualizar usuários.');
     }
 
-    // 3. Fallback via update direto na tabela admin_profiles
+    // Se senha foi solicitada e a RPC falhou, não tenta update de tabela para senha (pois senha exige hash bcrypt)
+    if (trimmedPassword) {
+      throw new Error('Não foi possível atualizar a senha. Verifique sua conexão e tente novamente.');
+    }
+
+    // 3. Fallback via update direto na tabela admin_profiles (apenas campos de perfil, nunca senha)
     const updateFields: any = { updated_at: new Date().toISOString() };
     if (payload.name) updateFields.name = payload.name.trim();
     if (payload.role) updateFields.role = payload.role;
@@ -259,7 +315,7 @@ export const AdminUsersService = {
       .eq('id', userId);
 
     if (dbError) {
-      throw new Error(`Falha ao atualizar dados do administrador: ${dbError.message}`);
+      throw new Error('Não foi possível atualizar os dados do usuário. Tente novamente.');
     }
   },
 
