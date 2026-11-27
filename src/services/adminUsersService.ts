@@ -96,9 +96,13 @@ export const AdminUsersService = {
       callerProfileError ||
       !callerProfile ||
       !callerProfile.active ||
-      callerProfile.role !== 'superadmin'
+      (callerProfile.role !== 'superadmin' && callerProfile.role !== 'admin')
     ) {
-      throw new Error('Acesso negado: Apenas superadministradores ativos possuem permissão para cadastrar novos usuários.');
+      throw new Error('Acesso negado: Apenas administradores ou superadministradores ativos possuem permissão para cadastrar novos usuários.');
+    }
+
+    if (callerProfile.role === 'admin' && payload.role !== 'operator') {
+      throw new Error('Acesso negado: Administradores só possuem permissão para cadastrar usuários com perfil de Operador.');
     }
 
     // 2. Verifica se já existe perfil com este e-mail em admin_profiles
@@ -551,10 +555,65 @@ export const AdminUsersService = {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
+    // 1. Tenta a RPC atômica dedicada grant_admin_event_access
+    try {
+      const { data: rpcData, error: rpcError } = await supabase.rpc('grant_admin_event_access', {
+        p_event_id: eventId,
+        p_user_id: userId,
+        p_role: role,
+      });
+
+      if (!rpcError && rpcData?.success) {
+        return {
+          success: true,
+          assignmentId: rpcData.assignment_id || `asg_${eventId}_${userId}`,
+        };
+      }
+      if (rpcError && (rpcError.code === '42501' || rpcError.message.includes('Acesso negado'))) {
+        throw new Error(rpcError.message);
+      }
+    } catch (rpcErr: any) {
+      if (rpcErr.message && (rpcErr.message.includes('Acesso negado') || rpcErr.message.includes('42501'))) {
+        throw rpcErr;
+      }
+      // Se a RPC não estiver instalada (404 / 42883), prossegue para o próximo método
+    }
+
+    // 2. Estratégia via sync_admin_event_access (RPC SECURITY DEFINER existente)
+    try {
+      const current = await this.listEventAdmins(userId);
+      const filtered = current.filter((a) => a.eventId !== eventId);
+      const newAssignments: UserEventAssignmentInput[] = [
+        ...filtered.map((a) => ({ eventId: a.eventId, role: a.role })),
+        { eventId, role },
+      ];
+
+      const payload = newAssignments.map((a) => ({
+        event_id: a.eventId,
+        role: a.role,
+      }));
+
+      const { data: syncData, error: syncError } = await supabase.rpc('sync_admin_event_access', {
+        p_user_id: userId,
+        p_assignments: payload,
+      });
+
+      if (!syncError && syncData?.success) {
+        return { success: true, assignmentId: `asg_${eventId}_${userId}` };
+      }
+      if (syncError && (syncError.code === '42501' || syncError.message.includes('Acesso negado'))) {
+        throw new Error(syncError.message);
+      }
+    } catch (syncErr: any) {
+      if (syncErr.message && (syncErr.message.includes('Acesso negado') || syncErr.message.includes('42501'))) {
+        throw syncErr;
+      }
+    }
+
+    // 3. Fallback direto via Supabase Client (caso haja permissões DML na tabela)
     const { data: { user: currentUser } } = await supabase.auth.getUser();
     const grantedBy = currentUser?.id || null;
 
-    // 1. Tenta inserir/atualizar com a coluna role
     try {
       const { data, error } = await supabase
         .from('event_admins')
@@ -574,34 +633,28 @@ export const AdminUsersService = {
         return { success: true, assignmentId: data?.id };
       }
 
-      // Se der erro de coluna role não encontrada, tenta sem a coluna role
-      if (error.message.includes('role')) {
-        const { data: fallbackData, error: fallbackError } = await supabase
+      // Se falhar por falta de UPDATE, tenta delete + insert direto
+      const { error: delError } = await supabase
+        .from('event_admins')
+        .delete()
+        .eq('event_id', eventId)
+        .eq('user_id', userId);
+
+      if (!delError) {
+        const { data: insData, error: insError } = await supabase
           .from('event_admins')
-          .upsert(
-            {
-              event_id: eventId,
-              user_id: userId,
-              granted_by: grantedBy,
-            },
-            { onConflict: 'event_id,user_id' }
-          )
+          .insert({
+            event_id: eventId,
+            user_id: userId,
+            role,
+            granted_by: grantedBy,
+          })
           .select('id')
           .single();
 
-        if (fallbackError) {
-          // Tenta via RPC legada grant_event_access
-          const { data: rpcData, error: rpcError } = await supabase.rpc('grant_event_access', {
-            p_event_id: eventId,
-            p_user_id: userId,
-          });
-          if (!rpcError && rpcData?.success) {
-            return { success: true, assignmentId: rpcData.assignment_id };
-          }
-          throw new Error(`Falha ao conceder acesso: ${fallbackError.message}`);
+        if (!insError) {
+          return { success: true, assignmentId: insData?.id };
         }
-
-        return { success: true, assignmentId: fallbackData?.id };
       }
 
       throw new Error(`Falha ao conceder acesso: ${error.message}`);
@@ -626,15 +679,8 @@ export const AdminUsersService = {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
-    const { error } = await supabase
-      .from('event_admins')
-      .update({ role })
-      .eq('event_id', eventId)
-      .eq('user_id', userId);
-
-    if (error) {
-      throw new Error(`Falha ao atualizar papel no evento: ${error.message}`);
-    }
+    // Reutiliza grantEventAccess que garante atomicidade, unicidade e atualização do papel
+    await this.grantEventAccess(eventId, userId, role);
   },
 
   /**
@@ -667,8 +713,13 @@ export const AdminUsersService = {
       if (!rpcError && rpcData?.success) {
         return;
       }
-    } catch {
-      // Continua para o fallback direto
+      if (rpcError && (rpcError.code === '42501' || rpcError.message.includes('Acesso negado'))) {
+        throw new Error(rpcError.message);
+      }
+    } catch (rpcErr: any) {
+      if (rpcErr.message && (rpcErr.message.includes('Acesso negado') || rpcErr.message.includes('42501'))) {
+        throw rpcErr;
+      }
     }
 
     // 2. Fallback direto: remove vínculos anteriores e insere os novos
@@ -687,7 +738,6 @@ export const AdminUsersService = {
 
       const { error: insertError } = await supabase.from('event_admins').insert(rows);
       if (insertError) {
-        // Se a coluna role não existir, insere sem role
         if (insertError.message.includes('role')) {
           const rowsFallback = assignments.map((a) => ({
             event_id: a.eventId,
@@ -720,7 +770,7 @@ export const AdminUsersService = {
       throw new Error('Serviço indisponível no momento. Tente novamente mais tarde.');
     }
 
-    // 1. Tenta via RPC atômica
+    // 1. Tenta via RPC atômica revoke_event_access
     try {
       const { data: rpcData, error: rpcError } = await supabase.rpc('revoke_event_access', {
         p_event_id: eventId,
@@ -734,16 +784,45 @@ export const AdminUsersService = {
           remainingAdmins: rpcData.remaining_admins ?? 0,
         };
       }
-    } catch {
-      // Fallback para delete direto
+      if (rpcError && (rpcError.code === '42501' || rpcError.message.includes('Acesso negado'))) {
+        throw new Error(rpcError.message);
+      }
+    } catch (rpcErr: any) {
+      if (rpcErr.message && (rpcErr.message.includes('Acesso negado') || rpcErr.message.includes('42501'))) {
+        throw rpcErr;
+      }
     }
 
-    // 2. Verifica quantos admins restarão antes de deletar
+    // 2. Tenta via sync_admin_event_access removendo o evento
+    try {
+      const current = await this.listEventAdmins(userId);
+      const remaining = current.filter((a) => a.eventId !== eventId);
+      const payload = remaining.map((a) => ({
+        event_id: a.eventId,
+        role: a.role,
+      }));
+
+      const { data: syncData, error: syncError } = await supabase.rpc('sync_admin_event_access', {
+        p_user_id: userId,
+        p_assignments: payload,
+      });
+
+      if (!syncError && syncData?.success) {
+        return {
+          success: true,
+          willOrphanEvent: false,
+          remainingAdmins: remaining.length,
+        };
+      }
+    } catch {
+      // Continua para fallback direto
+    }
+
+    // 3. Fallback direto para delete na tabela event_admins
     const currentCount = await this.checkEventAdminCount(eventId);
     const remainingAdmins = Math.max(0, currentCount - 1);
     const willOrphanEvent = remainingAdmins === 0;
 
-    // Deleta da tabela public.event_admins
     const { error } = await supabase
       .from('event_admins')
       .delete()

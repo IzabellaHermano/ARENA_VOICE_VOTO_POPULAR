@@ -27,7 +27,7 @@ export interface AdminSidebarProps {
 
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
-  const { adminUser, role, isSuperadmin, logout } = useAdminAuth();
+  const { adminUser, role, isSuperadmin, isAdmin, logout } = useAdminAuth();
   const { currentEventId, currentEvent, clearSelectedEvent, isEventAdmin, userEventRole } = useAdminEvent();
 
   const handleLogout = async () => {
@@ -54,12 +54,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, onClose }) =
     { name: 'Votação', path: '/admin/votacao', icon: Radio, requiresEvent: true },
     { name: 'Resultados', path: '/admin/resultados', icon: BarChart3, requiresEvent: true },
     {
-      name: 'Administradores',
+      name: isSuperadmin ? 'Administradores' : 'Usuários',
       path: '/admin/usuarios',
       icon: Users,
-      badge: 'Super',
+      badge: isSuperadmin ? 'Super' : undefined,
       requiresEvent: false,
-      requiresSuperadmin: true,
+      requiresAdmin: true,
+      requiresSuperadmin: false,
     },
     {
       name: 'Configurações',
@@ -146,6 +147,10 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, onClose }) =
           <nav className="mt-2 space-y-1.5">
             {navItems.map((item) => {
               if (item.requiresSuperadmin && !isSuperadmin) {
+                return null;
+              }
+
+              if (!item.requiresEvent && item.requiresAdmin && !isSuperadmin && !isAdmin) {
                 return null;
               }
 

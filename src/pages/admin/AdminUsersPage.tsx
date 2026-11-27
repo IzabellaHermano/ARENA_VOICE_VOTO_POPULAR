@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users,
   UserPlus,
@@ -31,7 +31,7 @@ import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { handleUserError } from '@/utils/errorHandler';
 
 export const AdminUsersPage: React.FC = () => {
-  const { adminUser, isSuperadmin, isLoading: isAuthLoading } = useAdminAuth();
+  const { adminUser, isSuperadmin, isAdmin, isLoading: isAuthLoading } = useAdminAuth();
 
   const [adminsList, setAdminsList] = useState<AdminProfile[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -44,6 +44,16 @@ export const AdminUsersPage: React.FC = () => {
   const [allAssignmentsMap, setAllAssignmentsMap] = useState<Record<string, EventAdminAssignment[]>>({});
   const [allEvents, setAllEvents] = useState<EventSummary[]>([]);
 
+  // Eventos gerenciáveis pelo usuário logado (Superadmin: todos; Admin: eventos onde atua como admin)
+  const manageableEvents = useMemo(() => {
+    if (isSuperadmin) return allEvents;
+    const myAssignments = allAssignmentsMap[adminUser?.uid || ''] || [];
+    const myAdminEventIds = new Set(
+      myAssignments.filter((a) => a.role === 'admin').map((a) => a.eventId)
+    );
+    return allEvents.filter((ev) => Boolean(ev.id && myAdminEventIds.has(ev.id)));
+  }, [isSuperadmin, allEvents, allAssignmentsMap, adminUser?.uid]);
+
   // Estado do Modal de Criação
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createName, setCreateName] = useState('');
@@ -52,6 +62,16 @@ export const AdminUsersPage: React.FC = () => {
   const [createRole, setCreateRole] = useState<'superadmin' | 'admin' | 'operator'>('admin');
   const [createActive, setCreateActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleOpenCreateModal = () => {
+    setCreateName('');
+    setCreateEmail('');
+    setCreatePassword('');
+    // Superadmin pode escolher qualquer papel; Admin comum cria exclusivamente Operador
+    setCreateRole(isSuperadmin ? 'admin' : 'operator');
+    setCreateActive(true);
+    setIsCreateModalOpen(true);
+  };
 
   // Estado do Modal de Redefinição de Senha
   const [selectedUserForPasswordReset, setSelectedUserForPasswordReset] = useState<AdminProfile | null>(null);
@@ -132,6 +152,10 @@ export const AdminUsersPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
+      if (!isSuperadmin && createRole !== 'operator') {
+        throw new Error('Acesso negado: Administradores só possuem permissão para cadastrar usuários com perfil Operador.');
+      }
+
       const payload: CreateAdminPayload = {
         name,
         email,
@@ -155,7 +179,7 @@ export const AdminUsersPage: React.FC = () => {
       setCreateName('');
       setCreateEmail('');
       setCreatePassword('');
-      setCreateRole('admin');
+      setCreateRole(isSuperadmin ? 'admin' : 'operator');
       setCreateActive(true);
 
       await loadAdmins();
@@ -314,6 +338,11 @@ export const AdminUsersPage: React.FC = () => {
   // =========================================================================
 
   const handleOpenEventModal = async (targetAdmin: AdminProfile) => {
+    if (!isSuperadmin && targetAdmin.role !== 'operator') {
+      setFeedbackError('Acesso restrito: Administradores só podem gerenciar eventos vinculados a usuários com perfil de Operador.');
+      return;
+    }
+
     setSelectedAdminForEvents(targetAdmin);
     setIsLoadingEventsModal(true);
     setOrphanWarningEvent(null);
@@ -345,6 +374,11 @@ export const AdminUsersPage: React.FC = () => {
   ) => {
     if (!selectedAdminForEvents) return;
 
+    if (!isSuperadmin && targetRole !== 'operator') {
+      setFeedbackError('Acesso negado: Administradores só possuem permissão para vincular Operadores.');
+      return;
+    }
+
     setEventActionLoading(eventId);
     setFeedbackError(null);
 
@@ -357,7 +391,7 @@ export const AdminUsersPage: React.FC = () => {
         return next;
       });
 
-      // Atualiza o mapa global de vínculos
+      // Atualiza o mapa global de vínculos imediatamente
       setAllAssignmentsMap((prev) => {
         const current = prev[selectedAdminForEvents.id] || [];
         const exists = current.find((a) => a.eventId === eventId);
@@ -386,8 +420,18 @@ export const AdminUsersPage: React.FC = () => {
         };
       });
 
+      // Re-sincroniza silenciosamente com o backend para consistência plena
+      AdminUsersService.listEventAdmins().then((assignments) => {
+        const map: Record<string, EventAdminAssignment[]> = {};
+        assignments.forEach((asg) => {
+          if (!map[asg.userId]) map[asg.userId] = [];
+          map[asg.userId].push(asg);
+        });
+        setAllAssignmentsMap(map);
+      }).catch(console.warn);
+
       setFeedbackSuccess(
-        `Vínculo salvo: "${selectedAdminForEvents.name}" é agora ${
+        `Vínculo salvo com sucesso: "${selectedAdminForEvents.name}" é agora ${
           targetRole === 'admin' ? 'Administrador' : 'Operador'
         } no evento "${eventName}".`
       );
@@ -434,7 +478,7 @@ export const AdminUsersPage: React.FC = () => {
         return next;
       });
 
-      // Atualiza o mapa global de vínculos
+      // Atualiza o mapa global de vínculos imediatamente
       setAllAssignmentsMap((prev) => {
         const current = prev[selectedAdminForEvents.id] || [];
         return {
@@ -442,6 +486,16 @@ export const AdminUsersPage: React.FC = () => {
           [selectedAdminForEvents.id]: current.filter((a) => a.eventId !== eventId),
         };
       });
+
+      // Re-sincroniza silenciosamente com o backend para consistência plena
+      AdminUsersService.listEventAdmins().then((assignments) => {
+        const map: Record<string, EventAdminAssignment[]> = {};
+        assignments.forEach((asg) => {
+          if (!map[asg.userId]) map[asg.userId] = [];
+          map[asg.userId].push(asg);
+        });
+        setAllAssignmentsMap(map);
+      }).catch(console.warn);
 
       setFeedbackSuccess(`Vínculo com o evento "${eventName}" removido com sucesso.`);
     } catch (err: any) {
@@ -470,13 +524,13 @@ export const AdminUsersPage: React.FC = () => {
     (u) => u.role !== 'superadmin' && (!allAssignmentsMap[u.id] || allAssignmentsMap[u.id].length === 0)
   ).length;
 
-  if (!isAuthLoading && !isSuperadmin) {
+  if (!isAuthLoading && !isSuperadmin && !isAdmin) {
     return (
       <div className="p-8 bg-arena-card border border-arena-border rounded-3xl text-center max-w-xl mx-auto my-12 shadow-2xl">
         <ShieldCheck className="w-12 h-12 text-arena-gold mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-white mb-2">Acesso Restrito ao Superadministrador</h2>
+        <h2 className="text-xl font-bold text-white mb-2">Acesso Restrito</h2>
         <p className="text-sm text-gray-400">
-          O módulo de Gerenciamento de Administradores e cadastro de novos usuários é reservado exclusivamente para o perfil Superadmin.
+          O módulo de Gerenciamento de Usuários é reservado exclusivamente para Administradores e Superadministradores do sistema.
         </p>
       </div>
     );
@@ -489,25 +543,33 @@ export const AdminUsersPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-black text-white tracking-wide">
-              Gerenciamento de Administradores
+              {isSuperadmin ? 'Gerenciamento de Administradores' : 'Gerenciamento de Operadores'}
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-arena-gold/15 text-arena-gold border border-arena-gold/40">
-              Superadmin
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                isSuperadmin
+                  ? 'bg-arena-gold/15 text-arena-gold border border-arena-gold/40'
+                  : 'bg-arena-blue/15 text-arena-blue border border-arena-blue/40'
+              }`}
+            >
+              {isSuperadmin ? 'Superadmin' : 'Admin'}
             </span>
           </div>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            Controle de usuários, vínculos de eventos e papéis RBAC (Administrador / Operador)
+            {isSuperadmin
+              ? 'Controle de usuários, vínculos de eventos e papéis RBAC (Administrador / Operador)'
+              : 'Cadastro e vínculo de operadores aos eventos sob sua administração'}
           </p>
         </div>
 
-        {isSuperadmin && (
+        {(isSuperadmin || isAdmin) && (
           <AdminActionButton
             variant="danger"
-            onClick={() => setIsCreateModalOpen(true)}
+            onClick={handleOpenCreateModal}
             icon={<UserPlus className="w-4 h-4" />}
             className="py-3 px-5 text-xs font-bold shrink-0"
           >
-            Novo Administrador
+            {isSuperadmin ? 'Novo Administrador' : 'Novo Operador'}
           </AdminActionButton>
         )}
       </div>
@@ -794,7 +856,7 @@ export const AdminUsersPage: React.FC = () => {
 
                       {/* Ações */}
                       <td className="py-4 px-4 sm:px-6 text-right">
-                        {isSuperadmin && (
+                        {isSuperadmin ? (
                           <div className="flex items-center justify-end gap-1.5">
                             {/* Gerenciar Eventos Autorizados */}
                             <button
@@ -867,7 +929,59 @@ export const AdminUsersPage: React.FC = () => {
                               <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
-                        )}
+                        ) : isAdmin ? (
+                          adm.role === 'operator' ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              {/* Gerenciar Eventos Autorizados (apenas eventos administrados pelo admin) */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEventModal(adm)}
+                                title="Gerenciar eventos vinculados a este operador"
+                                className="p-2 rounded-xl border border-arena-border text-arena-gold hover:border-arena-gold/50 hover:bg-arena-gold/10 transition-colors"
+                              >
+                                <Trophy className="w-4 h-4" />
+                              </button>
+
+                              {/* Redefinir Senha */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenResetPasswordModal(adm)}
+                                title="Redefinir senha do operador"
+                                className="p-2 rounded-xl border border-arena-border text-gray-400 hover:text-arena-blue hover:border-arena-blue/50 hover:bg-arena-blue/10 transition-colors"
+                              >
+                                <KeyRound className="w-4 h-4" />
+                              </button>
+
+                              {/* Alternar Ativo/Inativo */}
+                              <button
+                                type="button"
+                                onClick={() => handleToggleActive(adm)}
+                                title={adm.active ? 'Desativar operador' : 'Ativar operador'}
+                                className={`p-2 rounded-xl border transition-colors ${
+                                  adm.active
+                                    ? 'border-arena-border text-gray-400 hover:text-arena-red hover:border-arena-red/50'
+                                    : 'border-arena-green/30 text-arena-green hover:bg-arena-green/10'
+                                }`}
+                              >
+                                <Power className="w-4 h-4" />
+                              </button>
+
+                              {/* Excluir Operador */}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAdmin(adm)}
+                                title="Remover operador"
+                                className="p-2 rounded-xl border border-arena-border text-gray-400 hover:text-arena-red hover:border-arena-red/50 hover:bg-arena-red/10 transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-gray-500 italic">
+                              Gerenciado pelo Superadmin
+                            </span>
+                          )
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -893,11 +1007,15 @@ export const AdminUsersPage: React.FC = () => {
 
             <div className="flex items-center gap-2.5 mb-2 text-arena-red">
               <UserPlus className="w-5 h-5" />
-              <h3 className="text-lg font-black text-white">Cadastrar Administrador</h3>
+              <h3 className="text-lg font-black text-white">
+                {isSuperadmin ? 'Cadastrar Administrador' : 'Cadastrar Operador'}
+              </h3>
             </div>
 
             <p className="text-xs text-gray-400 mb-6">
-              Crie a conta de acesso e defina o perfil institucional
+              {isSuperadmin
+                ? 'Crie a conta de acesso e defina o perfil institucional do usuário'
+                : 'Crie uma conta com perfil de Operador para os eventos sob sua administração'}
             </p>
 
             <form onSubmit={handleCreateSubmit} className="space-y-4">
@@ -965,8 +1083,8 @@ export const AdminUsersPage: React.FC = () => {
                 <label className="block text-xs font-bold uppercase tracking-wider text-gray-300 mb-1.5">
                   Perfil Global
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {isSuperadmin && (
+                {isSuperadmin ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       disabled={isSubmitting}
@@ -982,40 +1100,52 @@ export const AdminUsersPage: React.FC = () => {
                         Acesso total, usuários e configs
                       </span>
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setCreateRole('admin')}
-                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                      createRole === 'admin'
-                        ? 'bg-arena-blue/15 border-arena-blue text-white shadow-blue-glow'
-                        : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
-                    }`}
-                  >
-                    <span className="text-xs font-black uppercase text-arena-blue">Administrador</span>
-                    <span className="text-[10px] text-gray-400 mt-1 leading-tight">
-                      Projetos e critérios nos eventos vinculados
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => setCreateRole('admin')}
+                      className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                        createRole === 'admin'
+                          ? 'bg-arena-blue/15 border-arena-blue text-white shadow-blue-glow'
+                          : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
+                      }`}
+                    >
+                      <span className="text-xs font-black uppercase text-arena-blue">Administrador</span>
+                      <span className="text-[10px] text-gray-400 mt-1 leading-tight">
+                        Projetos e critérios nos eventos vinculados
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setCreateRole('operator')}
-                    className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                      createRole === 'operator'
-                        ? 'bg-gray-400/20 border-gray-300 text-white'
-                        : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
-                    }`}
-                  >
-                    <span className="text-xs font-black uppercase text-gray-300">Operador</span>
-                    <span className="text-[10px] text-gray-400 mt-1 leading-tight">
-                      Controle de votação e telão nos eventos vinculados
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => setCreateRole('operator')}
+                      className={`p-3 rounded-xl border text-left flex flex-col justify-between transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                        createRole === 'operator'
+                          ? 'bg-gray-400/20 border-gray-300 text-white'
+                          : 'bg-arena-black border-arena-border text-gray-400 hover:border-gray-500'
+                      }`}
+                    >
+                      <span className="text-xs font-black uppercase text-gray-300">Operador</span>
+                      <span className="text-[10px] text-gray-400 mt-1 leading-tight">
+                        Controle de votação e telão nos eventos vinculados
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-arena-black border border-arena-border flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-white block uppercase">Operador</span>
+                      <span className="text-[11px] text-gray-400">
+                        Como Administrador, você pode cadastrar usuários com perfil Operador para os eventos que administra.
+                      </span>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-md text-[10px] font-bold uppercase bg-gray-700 text-gray-200">
+                      Operador
                     </span>
-                  </button>
-                </div>
+                  </div>
+                )}
               </div>
 
               {/* Situação da Conta */}
@@ -1148,12 +1278,17 @@ export const AdminUsersPage: React.FC = () => {
                   <RefreshCw className="w-6 h-6 animate-spin mx-auto text-arena-gold mb-2" />
                   <span>Carregando eventos do sistema...</span>
                 </div>
-              ) : allEvents.length === 0 ? (
-                <div className="py-12 text-center text-gray-500">
-                  Nenhum evento cadastrado no sistema.
+              ) : manageableEvents.length === 0 ? (
+                <div className="py-12 text-center text-gray-400 space-y-2">
+                  <AlertCircle className="w-8 h-8 mx-auto text-gray-500" />
+                  <p className="text-sm font-semibold">
+                    {isSuperadmin
+                      ? 'Nenhum evento cadastrado no sistema.'
+                      : 'Você não possui atribuição de Administrador em nenhum evento cadastrado no momento.'}
+                  </p>
                 </div>
               ) : (
-                allEvents.map((ev) => {
+                manageableEvents.map((ev) => {
                   const eventId = ev.id || '';
                   const assignedRole = adminAssignedRoles.get(eventId);
                   const isAssigned = Boolean(assignedRole);
@@ -1214,7 +1349,7 @@ export const AdminUsersPage: React.FC = () => {
                               )}
                               <span>Remover Vínculo</span>
                             </button>
-                          ) : (
+                          ) : isSuperadmin ? (
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -1243,12 +1378,26 @@ export const AdminUsersPage: React.FC = () => {
                                 <span>Vincular como Operador</span>
                               </button>
                             </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSetEventRole(eventId, ev.name, 'operator')}
+                              disabled={isActionLoading}
+                              className="px-3 py-1.5 rounded-xl bg-gray-500/15 hover:bg-gray-500/25 text-gray-200 border border-gray-500/40 text-xs font-bold transition-all flex items-center gap-1.5"
+                            >
+                              {isActionLoading ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <UserCheck className="w-3.5 h-3.5" />
+                              )}
+                              <span>Vincular como Operador</span>
+                            </button>
                           )}
                         </div>
                       </div>
 
-                      {/* Seletor de Papel no Evento (Quando Vinculado) */}
-                      {!isSuper && isAssigned && (
+                      {/* Seletor de Papel no Evento (Quando Vinculado) - Superadmin apenas */}
+                      {!isSuper && isAssigned && isSuperadmin && (
                         <div className="pt-2 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-black/20 p-2.5 rounded-xl">
                           <div className="text-xs text-gray-400">
                             Papel ativo neste evento:{' '}

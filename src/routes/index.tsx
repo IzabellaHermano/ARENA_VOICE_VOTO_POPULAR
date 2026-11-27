@@ -72,7 +72,7 @@ export const AppRoutes: React.FC = () => {
         <Route
           path="usuarios"
           element={
-            <ProtectedRoute requiredRole="superadmin">
+            <ProtectedRoute requiredRole="admin">
               <AdminUsersPage />
             </ProtectedRoute>
           }
