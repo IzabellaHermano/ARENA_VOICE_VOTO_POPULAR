@@ -191,24 +191,25 @@ export function calculateProjectScore(
 
   if (sortedQuestions && sortedQuestions.length > 0) {
     criteriaScores = sortedQuestions.map((q) => {
-      // 1. Procura por correspondência exata de ID ou título
+      // 1. Procura por correspondência exata de ID (UUID / texto) ou título (case-insensitive trim)
       const qm = qMetrics.find((m: any) =>
-        (m.question_id && m.question_id === q.id) ||
-        (m.id && m.id === q.id) ||
+        (m.question_id && String(m.question_id).trim().toLowerCase() === String(q.id).trim().toLowerCase()) ||
+        (m.id && String(m.id).trim().toLowerCase() === String(q.id).trim().toLowerCase()) ||
         (m.title && m.title.trim().toLowerCase() === q.title.trim().toLowerCase())
       );
 
       let qAvg: number | null = null;
       if (qm) {
-        if (typeof qm.average_score === 'number' && (qm.total_answers === undefined || qm.total_answers > 0 || qm.average_score > 0)) {
+        const hasAnswers = typeof qm.total_answers === 'number' ? qm.total_answers > 0 : true;
+        if (typeof qm.average_score === 'number' && (hasAnswers || qm.average_score > 0)) {
           qAvg = Number(qm.average_score);
         } else if (typeof qm.sum_score === 'number' && typeof qm.total_answers === 'number' && qm.total_answers > 0) {
           qAvg = Number(qm.sum_score) / Number(qm.total_answers);
         }
       }
 
-      // 2. Fallback para métricas clássicas se o nome coincidir com critérios padrão
-      if (qAvg === null) {
+      // 2. Fallback estrito para métricas clássicas APENAS se qMetrics for vazio e o evento usar as 3 perguntas padrão
+      if (qAvg === null && qMetrics.length === 0 && sortedQuestions.length === 3) {
         const lower = q.title.toLowerCase();
         if (lower.includes('inova') && rawInnovation !== null) {
           qAvg = rawInnovation;
@@ -241,8 +242,8 @@ export function calculateProjectScore(
   }
 
   // 2.2. MÉDIA GERAL DO PROJETO:
-  // Soma das médias das perguntas válidas ÷ Quantidade de perguntas com avaliação válida
-  // Critérios sem avaliação NÃO entram no cálculo e não reduzem a média.
+  // Média aritmética das perguntas válidas (cada critério tem peso igual na média geral do projeto)
+  // Critérios sem avaliação ("Sem avaliações") NÃO entram no cálculo e não reduzem a média.
   let calculatedGeneral: number | null = null;
   if (criteriaScores && criteriaScores.length > 0) {
     const validScores = criteriaScores.filter((c) => c.average !== null && !isNaN(c.average));

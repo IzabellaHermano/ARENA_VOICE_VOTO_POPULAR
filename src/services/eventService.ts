@@ -208,6 +208,20 @@ function mapRoundRow(row: any): RoundDocument {
 }
 
 export function mapResultRow(row: any): ResultDocument {
+  let questionsMetrics: any[] = [];
+  if (Array.isArray(row.questions_metrics)) {
+    questionsMetrics = row.questions_metrics;
+  } else if (typeof row.questions_metrics === 'string') {
+    try {
+      const parsed = JSON.parse(row.questions_metrics);
+      if (Array.isArray(parsed)) {
+        questionsMetrics = parsed;
+      }
+    } catch {
+      questionsMetrics = [];
+    }
+  }
+
   return {
     id: row.id,
     eventId: row.event_id,
@@ -223,7 +237,7 @@ export function mapResultRow(row: any): ResultDocument {
     percentage: row.percentage !== null ? Number(row.percentage) : null,
     popularPoints: row.popular_points !== null ? Number(row.popular_points) : null,
     popularVoteWeight: row.popular_vote_weight !== undefined && row.popular_vote_weight !== null ? Number(row.popular_vote_weight) : 20.0,
-    questionsMetrics: row.questions_metrics,
+    questionsMetrics,
     updatedAt: { seconds: Math.floor(new Date(row.updated_at || Date.now()).getTime() / 1000), nanoseconds: 0 } as any,
   };
 }
@@ -1595,9 +1609,9 @@ export const EventService = {
       if (payload.answers && payload.answers.length > 0) {
         rpcPayload.p_answers = payload.answers.map((a) => ({
           question_id: a.questionId,
-          score: a.score,
+          score: Math.round(Number(a.score)),
         }));
-        // Também repassa scores para manter dualidade
+        // Também repassa scores para compatibilidade retroativa
         const inno = payload.answers[0]?.score ?? payload.innovation ?? 3;
         const imp = payload.answers[1]?.score ?? payload.impact ?? 3;
         const dev = payload.answers[2]?.score ?? payload.development ?? 3;
@@ -1605,29 +1619,14 @@ export const EventService = {
         rpcPayload.p_impact = imp;
         rpcPayload.p_development = dev;
       } else {
-        // Envia array vazio para desambiguar a assinatura da Etapa 3 com p_answers jsonb
+        // Envia array vazio para assinatura canônica de 7 parâmetros
         rpcPayload.p_answers = [];
         rpcPayload.p_innovation = payload.innovation ?? 3;
         rpcPayload.p_impact = payload.impact ?? 3;
         rpcPayload.p_development = payload.development ?? 3;
       }
 
-      let { data, error } = await supabase.rpc('submit_vote', rpcPayload);
-
-      // Fallback para ambientes legados sem o parâmetro p_answers
-      if (error && (error.message.includes('p_answers') || error.code === '42883')) {
-        const legacyPayload = {
-          p_event_id: payload.eventId,
-          p_round_id: payload.roundId,
-          p_project_id: payload.projectId,
-          p_innovation: rpcPayload.p_innovation,
-          p_impact: rpcPayload.p_impact,
-          p_development: rpcPayload.p_development,
-        };
-        const fbRes = await supabase.rpc('submit_vote', legacyPayload);
-        data = fbRes.data;
-        error = fbRes.error;
-      }
+      const { data, error } = await supabase.rpc('submit_vote', rpcPayload);
 
       if (error) {
         throw new Error(error.message);
