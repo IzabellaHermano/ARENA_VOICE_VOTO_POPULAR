@@ -96,9 +96,25 @@ export const VotingProvider: React.FC<VotingProviderProps> = ({ children }) => {
     return pathEventId || queryEventId || adminEventId || activeDbEventId || null;
   }, [location.pathname, pathEventId, queryEventId, adminEventId, activeDbEventId]);
 
-  // Função centralizada para inicializar sessão anônima via Supabase
+  // Função centralizada para inicializar sessão anônima via Supabase (restrita ao ambiente público de votação)
   const initAnonymousSession = useCallback(async () => {
+    // Se estiver em rota administrativa (/admin/*), NUNCA inicializa nem altera sessão anônima
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      setIsLoading(false);
+      return;
+    }
+
     try {
+      // Se já houver um usuário autenticado no Supabase (ex.: administrador navegando em tela pública),
+      // mantém a sessão autenticada sem degradar para anônimo
+      const currentUser = await AuthService.getCurrentUser();
+      if (currentUser && !currentUser.is_anonymous) {
+        setVoterUid(currentUser.uid);
+        setConnectionStatus('connected');
+        setIsLoading(false);
+        return;
+      }
+
       const user = await AuthService.ensureAnonymousUser();
       setVoterUid(user.uid);
       setConnectionStatus('connected');

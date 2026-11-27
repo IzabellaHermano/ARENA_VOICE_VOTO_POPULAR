@@ -32,6 +32,11 @@ export const AuthService = {
           };
         }
 
+        // Se estiver em rota administrativa (/admin/*), NUNCA inicializa sessão anônima
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+          throw new Error('Sessão anônima não permitida em rotas administrativas.');
+        }
+
         const { data, error } = await supabase.auth.signInAnonymously();
         if (error) throw error;
         if (data.user) {
@@ -186,34 +191,42 @@ export const AuthService = {
             await this.signOut();
             return null;
           }
+        } else {
+          // Se não há usuário autenticado no Supabase ou a sessão for anônima,
+          // invalida qualquer token administrativo residual no navegador
+          sessionStorage.removeItem('arena_voice_admin_token');
+          localStorage.removeItem('arena_voice_admin_token');
+          return null;
         }
       } catch (err) {
         console.warn('Erro ao verificar sessão administrativa remota:', err);
       }
     }
 
-    // 2. Fallback de sessão armazenada no navegador (sessionStorage / localStorage)
-    const stored =
-      sessionStorage.getItem('arena_voice_admin_token') ||
-      localStorage.getItem('arena_voice_admin_token');
+    // 2. Fallback de sessão armazenada no navegador (apenas quando o Supabase não estiver configurado)
+    if (!isSupabaseConfigured) {
+      const stored =
+        sessionStorage.getItem('arena_voice_admin_token') ||
+        localStorage.getItem('arena_voice_admin_token');
 
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed.uid && parsed.role) {
-          return {
-            user: {
-              id: parsed.uid,
-              uid: parsed.uid,
-              email: parsed.email,
-              is_anonymous: false,
-            },
-            role: parsed.role,
-            isAdmin: true,
-          };
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          if (parsed.uid && parsed.role) {
+            return {
+              user: {
+                id: parsed.uid,
+                uid: parsed.uid,
+                email: parsed.email,
+                is_anonymous: false,
+              },
+              role: parsed.role,
+              isAdmin: true,
+            };
+          }
+        } catch {
+          // Ignora JSON corrompido
         }
-      } catch {
-        // Ignora JSON corrompido
       }
     }
 

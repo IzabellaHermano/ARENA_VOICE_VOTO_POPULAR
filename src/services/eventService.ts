@@ -466,60 +466,41 @@ export const EventService = {
       eventDate: payload.eventDate,
     });
 
+    const now = new Date().toISOString();
+    const finalStatus = status === 'archived' ? 'draft' : status;
+
+    // Monta o payload estritamente com as colunas canônicas da tabela public.events
+    // Metadados visuais (subtitle, eventDate, bannerUrl) são codificados com segurança em description
     const insertPayload: Record<string, any> = {
       id,
       name: trimmedName,
       description: descWithMeta,
-      status: status === 'archived' ? 'draft' : status,
+      status: finalStatus,
       results_published: false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     };
 
-    if (payload.subtitle) insertPayload.subtitle = payload.subtitle.trim();
-    if (payload.eventDate) insertPayload.event_date = payload.eventDate;
-    if (payload.bannerUrl) insertPayload.banner_url = payload.bannerUrl.trim();
-
-    const { data, error } = await supabase
+    // Executa a inserção atômica no Supabase sem cláusula RETURNING conflitante
+    const { error: insertError } = await supabase
       .from('events')
-      .insert(insertPayload)
-      .select('*')
-      .single();
+      .insert(insertPayload);
 
-    if (error) {
-      // Se deu erro por coluna opcional não existente (ex.: subtitle, event_date), tenta fallback apenas com colunas padrão
-      if (error.message.includes('column') || error.code === '42703' || error.code === 'PGRST204') {
-        const { data: fallbackData, error: fallbackError } = await supabase
-          .from('events')
-          .insert({
-            id,
-            name: trimmedName,
-            description: descWithMeta,
-            status: status === 'archived' ? 'draft' : status,
-            results_published: false,
-          })
-          .select('*')
-          .single();
-
-        if (fallbackError) {
-          logTechnicalError(fallbackError, { operation: 'Cadastrar Evento', eventId: id });
-          throw new Error(formatUserErrorMessage(fallbackError, { operation: 'Cadastrar Evento', eventId: id }));
-        }
-        const createdFallback = mapEventRow(fallbackData);
-        QuestionService.ensureDefaultQuestions(id).catch((err: any) => {
-          logTechnicalError(err, { operation: 'Semear Perguntas Padrão', eventId: id });
-        });
-        return createdFallback;
-      }
-
-      logTechnicalError(error, { operation: 'Cadastrar Evento', eventId: id });
-      throw new Error(formatUserErrorMessage(error, { operation: 'Cadastrar Evento', eventId: id }));
+    if (insertError) {
+      logTechnicalError(insertError, { operation: 'Cadastrar Evento', eventId: id });
+      throw new Error(formatUserErrorMessage(insertError, { operation: 'Cadastrar Evento', eventId: id }));
     }
 
-    const created = mapEventRow(data);
-    QuestionService.ensureDefaultQuestions(id).catch((err: any) => {
-      console.warn('[createEvent] Aviso ao semear perguntas padrão:', err);
-    });
+    // Mapeia o documento criado a partir do payload confirmado
+    const created = mapEventRow(insertPayload);
+
+    // Inicializa perguntas padrão para o evento de forma controlada
+    try {
+      await QuestionService.ensureDefaultQuestions(id);
+    } catch (qErr: any) {
+      logTechnicalError(qErr, { operation: 'Semear Perguntas Padrão', eventId: id });
+    }
+
     return created;
   },
 
@@ -562,47 +543,33 @@ export const EventService = {
       updatePayload.status = payload.status === 'archived' ? 'draft' : payload.status;
     }
     if (payload.resultsPublished !== undefined) updatePayload.results_published = payload.resultsPublished;
-    if (payload.subtitle !== undefined) updatePayload.subtitle = payload.subtitle.trim();
-    if (payload.eventDate !== undefined) updatePayload.event_date = payload.eventDate;
-    if (payload.bannerUrl !== undefined) updatePayload.banner_url = payload.bannerUrl.trim();
 
-    const { data, error } = await supabase
+    const { error: updateError } = await supabase
       .from('events')
       .update(updatePayload)
-      .eq('id', eventId)
-      .select('*')
-      .single();
+      .eq('id', eventId);
 
-    if (error) {
-      // Fallback caso alguma coluna opcional ainda não exista no schema
-      if (error.message.includes('column') || error.code === '42703' || error.code === 'PGRST204') {
-        const minimalPayload: Record<string, any> = {
-          updated_at: new Date().toISOString(),
-          description: descWithMeta,
-        };
-        if (payload.name !== undefined) minimalPayload.name = payload.name.trim();
-        if (payload.status !== undefined) minimalPayload.status = payload.status === 'archived' ? 'draft' : payload.status;
-        if (payload.resultsPublished !== undefined) minimalPayload.results_published = payload.resultsPublished;
-
-        const { data: retryData, error: retryError } = await supabase
-          .from('events')
-          .update(minimalPayload)
-          .eq('id', eventId)
-          .select('*')
-          .single();
-
-        if (retryError) {
-          logTechnicalError(retryError, { operation: 'Atualizar Evento (Fallback)', eventId });
-          throw new Error(formatUserErrorMessage(retryError, { operation: 'Atualizar Evento', eventId }));
-        }
-        return mapEventRow(retryData);
-      }
-
-      logTechnicalError(error, { operation: 'Atualizar Evento', eventId });
-      throw new Error(formatUserErrorMessage(error, { operation: 'Atualizar Evento', eventId }));
+    if (updateError) {
+      logTechnicalError(updateError, { operation: 'Atualizar Evento', eventId });
+      throw new Error(formatUserErrorMessage(updateError, { operation: 'Atualizar Evento', eventId }));
     }
 
-    return mapEventRow(data);
+    // Busca os dados atualizados para retornar o documento completo
+    const { data: updatedRow } = await supabase
+      .from('events')
+      .select('*')
+      .eq('id', eventId)
+      .maybeSingle();
+
+    if (updatedRow) {
+      return mapEventRow(updatedRow);
+    }
+
+    return mapEventRow({
+      ...currentEv,
+      ...updatePayload,
+      id: eventId,
+    });
   },
 
   /**
@@ -674,10 +641,13 @@ export const EventService = {
         votesCount = resultsRes.data.reduce((acc: number, r: any) => acc + Number(r.total_votes || 0), 0);
       }
 
-      const hasHistory = roundsCount > 0 || votesCount > 0;
+      // Regra de proteção histórica: qualquer voto, rodada ou resultado caracteriza histórico permanente
+      const hasHistory = roundsCount > 0 || votesCount > 0 || resultsCount > 0 || eventId === 'arena-voice-2026';
 
       let summary = '';
-      if (hasHistory) {
+      if (eventId === 'arena-voice-2026') {
+        summary = 'O evento oficial "Arena Voice 2026" é protegido institucionalmente contra exclusão definitiva.';
+      } else if (hasHistory) {
         summary = `O evento possui histórico com ${votesCount} voto(s), ${roundsCount} rodada(s) e ${resultsCount} resultado(s) associados. Para preservar a integridade da auditoria, eventos com histórico de votação não podem ser excluídos definitivamente.`;
       } else if (projectsCount > 0) {
         summary = `O evento possui ${projectsCount} projeto(s) cadastrado(s), sem rodadas ou votos associados. A exclusão definitiva removerá as configurações e projetos associados.`;
@@ -740,6 +710,10 @@ export const EventService = {
       return { success: true, id: eventId, alreadyDeleted: true };
     }
 
+    if (eventId === 'arena-voice-2026') {
+      throw new Error('O evento oficial "Arena Voice 2026" é protegido institucionalmente e não pode ser excluído.');
+    }
+
     if (!force) {
       const history = await this.checkEventHistory(eventId);
       if (history.hasHistory) {
@@ -749,36 +723,35 @@ export const EventService = {
       }
     }
 
-    // 1. Limpa tabelas filhas opcionais com segurança antes de remover o evento
-    try {
-      await supabase.from('event_questions').delete().eq('event_id', eventId);
-    } catch (e) {
-      logTechnicalError(e, { operation: 'Limpeza de event_questions na exclusão', eventId });
+    // Executa a exclusão atômica no banco de dados com solicitação de retorno da chave primária (id)
+    // As tabelas filhas (projects, event_questions, event_settings, etc.) são removidas automaticamente via ON DELETE CASCADE no PostgreSQL
+    const { data: deleteData, error: deleteError } = await supabase
+      .from('events')
+      .delete()
+      .eq('id', eventId)
+      .select('id');
+
+    if (deleteError) {
+      logTechnicalError(deleteError, { operation: 'Exclusão de Evento', eventId });
+      throw new Error(formatUserErrorMessage(deleteError, { operation: 'Exclusão de Evento', eventId }));
     }
 
-    try {
-      await supabase.from('event_admins').delete().eq('event_id', eventId);
-    } catch (e) {
-      logTechnicalError(e, { operation: 'Limpeza de event_admins na exclusão', eventId });
-    }
+    // Confirmação transacional estrita: valida se o banco confirmou a exclusão de exatamente 1 linha
+    const wasConfirmed = Array.isArray(deleteData) && deleteData.some((row: any) => row.id === eventId);
+    if (!wasConfirmed) {
+      // Verificação de persistência secundária: o evento ainda consta no banco de dados?
+      const { data: checkRow } = await supabase
+        .from('events')
+        .select('id')
+        .eq('id', eventId)
+        .maybeSingle();
 
-    try {
-      await supabase.from('event_settings').delete().eq('event_id', eventId);
-    } catch (e) {
-      logTechnicalError(e, { operation: 'Limpeza de event_settings na exclusão', eventId });
-    }
-
-    try {
-      await supabase.from('projects').delete().eq('event_id', eventId);
-    } catch (e) {
-      logTechnicalError(e, { operation: 'Limpeza de projects na exclusão', eventId });
-    }
-
-    // 2. Remove o registro principal de public.events
-    const { error } = await supabase.from('events').delete().eq('id', eventId);
-    if (error) {
-      logTechnicalError(error, { operation: 'Exclusão de Evento', eventId });
-      throw new Error(formatUserErrorMessage(error, { operation: 'Exclusão de Evento', eventId }));
+      if (checkRow) {
+        throw new Error(
+          'A exclusão não foi autorizada ou não pôde ser confirmada pelo sistema. O evento permanece registrado no banco de dados.'
+        );
+      }
+      return { success: true, id: eventId, alreadyDeleted: true };
     }
 
     return { success: true, id: eventId, alreadyDeleted: false };

@@ -151,7 +151,17 @@ export const AdminEventsPage: React.FC = () => {
     setErrorMessage(null);
     try {
       const result = await EventService.deleteEvent(eventToDelete.id);
-      setEvents((prev) => prev.filter((e) => e.id !== eventToDelete.id));
+
+      // Re-sincroniza a listagem diretamente a partir do banco de dados para garantir fidelidade estrita
+      try {
+        const freshList = await EventService.listEvents(
+          adminUser?.uid ? { userId: adminUser.uid, role: role || undefined } : undefined
+        );
+        setEvents(freshList);
+      } catch {
+        setEvents((prev) => prev.filter((e) => e.id !== eventToDelete.id));
+      }
+
       if (currentEventId === eventToDelete.id) {
         clearSelectedEvent();
       }
@@ -187,9 +197,16 @@ export const AdminEventsPage: React.FC = () => {
       }
 
       const updated = await EventService.archiveEvent(eventToDelete.id);
-      setEvents((prev) =>
-        prev.map((e) => (e.id === updated.id ? { ...e, ...updated, status: 'finished' } : e))
-      );
+      try {
+        const freshList = await EventService.listEvents(
+          adminUser?.uid ? { userId: adminUser.uid, role: role || undefined } : undefined
+        );
+        setEvents(freshList);
+      } catch {
+        setEvents((prev) =>
+          prev.map((e) => (e.id === updated.id ? { ...e, ...updated, status: 'finished' } : e))
+        );
+      }
       setSuccessMessage('Evento arquivado com sucesso!');
       closeDeleteModal();
       setTimeout(() => setSuccessMessage(null), 4000);
