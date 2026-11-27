@@ -4,10 +4,11 @@ import { Trophy, Award, Medal, Users, AlertCircle } from 'lucide-react';
 
 interface ProjectResultCardProps {
   project: ProjectScoringResult;
+  popularVoteWeight?: number;
 }
 
-export const ProjectResultCard: React.FC<ProjectResultCardProps> = ({ project }) => {
-  const cardWeight = project.popularVoteWeight ?? 20;
+export const ProjectResultCard: React.FC<ProjectResultCardProps> = ({ project, popularVoteWeight }) => {
+  const cardWeight = popularVoteWeight ?? project.popularVoteWeight ?? 20;
 
   const getRankBadge = () => {
     if (project.rank === null) {

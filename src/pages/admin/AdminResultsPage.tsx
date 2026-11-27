@@ -58,10 +58,15 @@ export const AdminResultsPage: React.FC = () => {
     setIsLoading(true);
   }, [activeEventId]);
 
-  // Carrega configurações do evento ativo
+  // Carrega e monitora configurações do evento ativo em tempo real
   useEffect(() => {
     if (!activeEventId) return;
-    SettingsService.getSettings(activeEventId).then(setEventSettings).catch(console.warn);
+    const unsub = SettingsService.subscribeToSettings(
+      activeEventId,
+      (st) => setEventSettings(st),
+      (err) => console.warn('Aviso subscribeToSettings:', err)
+    );
+    return () => unsub();
   }, [activeEventId]);
 
   // Carrega e monitora perguntas/critérios configurados do evento ativo
@@ -301,7 +306,11 @@ export const AdminResultsPage: React.FC = () => {
           {activeTab === 'cards' && (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6 animate-fade-in">
               {rankedResults.map((project) => (
-                <ProjectResultCard key={project.projectId} project={project} />
+                <ProjectResultCard
+                  key={project.projectId}
+                  project={project}
+                  popularVoteWeight={eventSettings?.popularVoteWeight ?? 20}
+                />
               ))}
             </div>
           )}
@@ -317,7 +326,11 @@ export const AdminResultsPage: React.FC = () => {
           {/* Conteúdo da Aba: Tabela Detalhada */}
           {activeTab === 'table' && (
             <div className="animate-fade-in">
-              <ResultsTable results={rankedResults} questions={questions} />
+              <ResultsTable
+                results={rankedResults}
+                questions={questions}
+                popularVoteWeight={eventSettings?.popularVoteWeight ?? 20}
+              />
             </div>
           )}
         </>

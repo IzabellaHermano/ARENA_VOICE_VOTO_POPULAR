@@ -1550,6 +1550,12 @@ export const EventService = {
       });
 
       if (error) throw new Error(error.message);
+
+      // Reconcilia os resultados do evento após o encerramento da rodada
+      this.reconcileResults(eventId).catch((e) =>
+        console.warn('[EventService] Aviso reconcile pós-fechamento de rodada:', e?.message)
+      );
+
       return data as { success: boolean; round_id: string };
     }
 
@@ -1644,6 +1650,13 @@ export const EventService = {
    */
   async getAdminResults(eventId: string) {
     if (isSupabaseConfigured) {
+      // Reconcilia preventivamente no servidor para garantir questions_metrics atualizados
+      try {
+        await supabase.rpc('reconcile_results', { p_event_id: eventId });
+      } catch (recErr: any) {
+        // Silencioso se não tiver permissão ou se o evento já estiver publicado (código 55000)
+      }
+
       const { data, error } = await supabase.rpc('get_admin_results', {
         p_event_id: eventId,
       });

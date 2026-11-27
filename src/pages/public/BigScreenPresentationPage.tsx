@@ -11,7 +11,10 @@ import {
 } from '@/components/telao';
 import { EventService, DEFAULT_EVENT_ID } from '@/services/eventService';
 import { supabase } from '@/supabase/client';
-import { ProjectDocument, RoundDocument, ResultDocument, EventDocument } from '@/types';
+import { ProjectDocument, RoundDocument, ResultDocument, EventDocument, EventSettings } from '@/types';
+import { SettingsService } from '@/services/settingsService';
+import { QuestionService } from '@/services/questionService';
+import { EventQuestion } from '@/types/supabase';
 import {
   ApprovalStats,
   calculateApprovalStats,
@@ -92,6 +95,30 @@ export const BigScreenPresentationPage: React.FC = () => {
   const [approvalStats, setApprovalStats] = useState<ApprovalStats>(() => calculateApprovalStats([]));
   const [displayMode, setDisplayMode] = useState<BigScreenMode>('auto');
   const [hasStartedAnyRound, setHasStartedAnyRound] = useState(false);
+  const [eventSettings, setEventSettings] = useState<EventSettings | null>(null);
+  const [questions, setQuestions] = useState<EventQuestion[]>([]);
+
+  // Escuta configurações do evento ativo em tempo real
+  useEffect(() => {
+    if (!targetEventId) return;
+    const unsub = SettingsService.subscribeToSettings(
+      targetEventId,
+      (st) => setEventSettings(st),
+      (err) => console.warn('Aviso subscribeToSettings telao:', err)
+    );
+    return () => unsub();
+  }, [targetEventId]);
+
+  // Escuta perguntas configuradas do evento ativo em tempo real
+  useEffect(() => {
+    if (!targetEventId) return;
+    const unsub = QuestionService.subscribeToQuestions(
+      targetEventId,
+      (qs) => setQuestions(qs || []),
+      (err) => console.warn('Aviso subscribeToQuestions telao:', err)
+    );
+    return () => unsub();
+  }, [targetEventId]);
 
   // 1. Escuta o evento principal em tempo real no Supabase
   useEffect(() => {
@@ -316,8 +343,13 @@ export const BigScreenPresentationPage: React.FC = () => {
   const rankedResults = useMemo(() => {
     const resultsMap = new Map<string, ResultDocument>();
     resultsList.forEach((r) => resultsMap.set(r.projectId, r));
-    return buildRankedResults(projects, resultsMap);
-  }, [projects, resultsList]);
+    return buildRankedResults(
+      projects,
+      resultsMap,
+      eventSettings?.popularVoteWeight ?? 20,
+      questions
+    );
+  }, [projects, resultsList, eventSettings?.popularVoteWeight, questions]);
 
   // Votos confirmados da rodada ativa
   const roundVotesCount = useMemo(() => {

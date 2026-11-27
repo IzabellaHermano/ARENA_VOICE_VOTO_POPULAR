@@ -119,10 +119,16 @@ export function calculateApprovalStats(
 
   if (hasVotes) {
     for (const vote of votes) {
-      const inov = Number(vote.innovation ?? vote.innovation_score ?? 0);
-      const imp = Number(vote.impact ?? vote.cptm_impact_score ?? 0);
-      const dev = Number(vote.development ?? vote.development_score ?? 0);
-      const individualAvg = (inov + imp + dev) / 3;
+      let individualAvg: number;
+      if (vote.scores && Array.isArray(vote.scores) && vote.scores.length > 0) {
+        const sum = vote.scores.reduce((acc, s) => acc + Number(s || 0), 0);
+        individualAvg = sum / vote.scores.length;
+      } else {
+        const inov = Number(vote.innovation ?? vote.innovation_score ?? 0);
+        const imp = Number(vote.impact ?? vote.cptm_impact_score ?? 0);
+        const dev = Number(vote.development ?? vote.development_score ?? 0);
+        individualAvg = (inov + imp + dev) / 3;
+      }
       sumAverages += individualAvg;
 
       const classification = classifyVote(vote);

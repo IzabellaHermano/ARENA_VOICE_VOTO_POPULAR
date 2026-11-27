@@ -2,7 +2,10 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArenaLogo, ArenaMascot } from '@/components/branding';
 import { EventService, DEFAULT_EVENT_ID } from '@/services/eventService';
-import { ProjectDocument, ResultDocument, EventDocument } from '@/types';
+import { ProjectDocument, ResultDocument, EventDocument, EventSettings } from '@/types';
+import { SettingsService } from '@/services/settingsService';
+import { QuestionService } from '@/services/questionService';
+import { EventQuestion } from '@/types/supabase';
 import { buildRankedResults } from '@/utils/scoring';
 import {
   Trophy,
@@ -18,46 +21,76 @@ import {
 export const BigScreenRankingPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const isPreview = searchParams.get('preview') === 'true';
+  const queryEventId = searchParams.get('event') || searchParams.get('evento') || null;
 
   const [activeEvent, setActiveEvent] = useState<EventDocument | null>(null);
+  const targetEventId = queryEventId || activeEvent?.id || DEFAULT_EVENT_ID;
+
   const [projects, setProjects] = useState<ProjectDocument[]>([]);
   const [resultsList, setResultsList] = useState<ResultDocument[]>([]);
+  const [eventSettings, setEventSettings] = useState<EventSettings | null>(null);
+  const [questions, setQuestions] = useState<EventQuestion[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // 1. Escuta o evento em tempo real (verifica resultsPublished)
   useEffect(() => {
-    const unsub = EventService.subscribeToCurrentEvent(DEFAULT_EVENT_ID, (ev) => {
+    const unsub = EventService.subscribeToCurrentEvent(targetEventId, (ev) => {
       if (ev) {
         setActiveEvent(ev);
       }
     });
     return () => unsub();
-  }, []);
+  }, [targetEventId]);
 
   // 2. Escuta os projetos em tempo real exclusivamente do Supabase
   useEffect(() => {
-    const unsub = EventService.subscribeToProjectsList(DEFAULT_EVENT_ID, (projs) => {
+    const unsub = EventService.subscribeToProjectsList(targetEventId, (projs) => {
       setProjects(projs || []);
     });
     return () => unsub();
-  }, []);
+  }, [targetEventId]);
 
   // 3. Escuta os resultados em tempo real
   useEffect(() => {
-    const unsub = EventService.subscribeToAllEventResults(DEFAULT_EVENT_ID, (resList) => {
+    const unsub = EventService.subscribeToAllEventResults(targetEventId, (resList) => {
       setResultsList(resList || []);
     });
     return () => unsub();
-  }, []);
+  }, [targetEventId]);
 
-  // 4. Calcula o ranking com precisão matemática completa e suporte a empates
+  // 4. Escuta configurações do evento em tempo real
+  useEffect(() => {
+    const unsub = SettingsService.subscribeToSettings(
+      targetEventId,
+      (st) => setEventSettings(st),
+      (err) => console.warn('Aviso subscribeToSettings telao ranking:', err)
+    );
+    return () => unsub();
+  }, [targetEventId]);
+
+  // 5. Escuta perguntas configuradas do evento em tempo real
+  useEffect(() => {
+    const unsub = QuestionService.subscribeToQuestions(
+      targetEventId,
+      (qs) => setQuestions(qs || []),
+      (err) => console.warn('Aviso subscribeToQuestions telao ranking:', err)
+    );
+    return () => unsub();
+  }, [targetEventId]);
+
+  // 6. Calcula o ranking com precisão matemática completa e suporte a empates
   const rankedResults = useMemo(() => {
     const resultsMap = new Map<string, ResultDocument>();
     resultsList.forEach((r) => {
       resultsMap.set(r.projectId, r);
     });
-    return buildRankedResults(projects, resultsMap);
-  }, [projects, resultsList]);
+    return buildRankedResults(
+      projects,
+      resultsMap,
+      eventSettings?.popularVoteWeight ?? 20,
+      questions
+    );
+  }, [projects, resultsList, eventSettings?.popularVoteWeight, questions]);
 
   // Controle de Tela Cheia
   const toggleFullscreen = () => {

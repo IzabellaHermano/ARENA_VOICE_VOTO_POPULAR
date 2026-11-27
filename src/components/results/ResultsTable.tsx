@@ -5,10 +5,11 @@ import { Table as TableIcon } from 'lucide-react';
 interface ResultsTableProps {
   results: ProjectScoringResult[];
   questions?: Array<{ id: string; title: string; position?: number }>;
+  popularVoteWeight?: number;
 }
 
-export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions }) => {
-  const effectiveWeight = results[0]?.popularVoteWeight ?? 20;
+export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions, popularVoteWeight }) => {
+  const effectiveWeight = popularVoteWeight ?? results[0]?.popularVoteWeight ?? 20;
 
   // Extrai dinamicamente as colunas de critérios presentes no evento
   const criteriaColumns = useMemo(() => {

@@ -104,6 +104,64 @@ export class SettingsService {
   }
 
   /**
+   * Monitora em tempo real as configurações do evento (popular_vote_weight, durações)
+   */
+  static subscribeToSettings(
+    eventId: string,
+    onUpdate: (settings: EventSettings) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    if (!eventId) {
+      return () => {};
+    }
+
+    let isSubscribed = true;
+
+    // Carga inicial imediata
+    this.getSettings(eventId)
+      .then((st) => {
+        if (isSubscribed) onUpdate(st);
+      })
+      .catch((err) => {
+        if (isSubscribed && onError) onError(err);
+      });
+
+    if (!isSupabaseConfigured) {
+      return () => {
+        isSubscribed = false;
+      };
+    }
+
+    const channelId = `event_settings_${eventId}_${Date.now()}`;
+    const channel = supabase
+      .channel(channelId)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'event_settings',
+          filter: `event_id=eq.${eventId}`,
+        },
+        async () => {
+          if (!isSubscribed) return;
+          try {
+            const st = await SettingsService.getSettings(eventId);
+            if (isSubscribed) onUpdate(st);
+          } catch (err: any) {
+            if (isSubscribed && onError) onError(err);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      isSubscribed = false;
+      supabase.removeChannel(channel);
+    };
+  }
+
+  /**
    * Atualiza as configurações de um evento específico.
    * Validações de limites:
    * - Duração da rodada: entre 10 e 3600 segundos
@@ -170,6 +228,11 @@ export class SettingsService {
         if (!rpcError && rpcData) {
           const updated = mapSettingsRow(rpcData as EventSettingsRow);
           this.saveLocalBackup(eventId, updated);
+          if (newWeight !== current.popularVoteWeight) {
+            this.recalculateResults(eventId).catch((e) =>
+              console.warn('[SettingsService] Aviso auto reconcile_results:', e?.message)
+            );
+          }
           return updated;
         }
 
@@ -192,6 +255,11 @@ export class SettingsService {
         if (!upsertError && upsertData) {
           const updated = mapSettingsRow(upsertData as EventSettingsRow);
           this.saveLocalBackup(eventId, updated);
+          if (newWeight !== current.popularVoteWeight) {
+            this.recalculateResults(eventId).catch((e) =>
+              console.warn('[SettingsService] Aviso auto reconcile_results:', e?.message)
+            );
+          }
           return updated;
         }
 

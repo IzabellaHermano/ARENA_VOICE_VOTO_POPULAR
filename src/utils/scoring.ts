@@ -1,21 +1,30 @@
 /**
  * ARENA VOICE — VOTO POPULAR
- * Módulo Oficial de Cálculo e Classificação de Resultados (Etapa 6)
+ * Módulo Oficial de Cálculo e Classificação de Resultados (Single Source of Truth)
  *
- * Regras Oficiais:
- * - Média Inovação = Soma das notas de inovação / Total de votos
- * - Média Impacto = Soma das notas de impacto / Total de votos
- * - Média Desenvolvimento = Soma das notas de desenvolvimento / Total de votos
- * - Média Geral = (Inovação + Impacto + Desenvolvimento) / 3
- * - Percentual = (Média Geral / 5) × 100
- * - Pontos do Voto Popular = (Média Geral / 5) × 20 (máximo 20 pontos)
+ * Fórmulas Oficiais Obrigatórias:
+ * 1. Média por Pergunta = Soma de todas as notas válidas recebidas pela pergunta ÷ Quantidade de avaliações válidas da pergunta
+ *    Escala: 1 a 5. Exibição: 1 casa decimal com vírgula (ex: "4,3").
+ *    Sem avaliações: exibido como "Sem avaliações" (NÃO computado como 0 e não entra no denominador).
  *
- * Diretrizes:
- * - Projetos sem votos aparecem estritamente como "Sem avaliações" (NUNCA 0 ou 0.0)
- * - Cálculos realizados com precisão completa de ponto flutuante
- * - Arredondamento de 1 casa decimal exclusivo para exibição
- * - Ordenação do ranking baseada na precisão completa
- * - Preservação estrita de empates reais
+ * 2. Média Geral do Projeto = Soma das médias das perguntas válidas ÷ Quantidade de perguntas com avaliação válida
+ *    Escala: 1 a 5. Exibição: 1 casa decimal com vírgula (ex: "4,3").
+ *    Critérios sem avaliação NÃO entram no cálculo e não reduzem a média.
+ *    Projetos sem votos aparecem estritamente como "Sem avaliações" (NUNCA 0 ou 0.0).
+ *
+ * 3. Nota Normalizada (Percentual) = (Média Geral ÷ 5) × 100
+ *    Escala: 0% a 100%. Exibição: 1 casa decimal com vírgula e símbolo % (ex: "86,0%").
+ *
+ * 4. Nota do Voto Popular (Pontuação Final) = (Média Geral ÷ 5) × Peso Configurado
+ *    Pontuação Máxima Possível = Peso Configurado (ex: peso 50% = máx 50 pontos; peso 80% = máx 80 pontos; peso 100% = máx 100 pontos).
+ *    Exibição: 1 casa decimal com vírgula (ex: "43,0").
+ *
+ * Diretrizes de Precisão e Classificação:
+ * - Cálculos matemáticos executados em precisão completa de ponto flutuante (float64 IEEE-754).
+ * - Ordenação decrescente por Média Geral / Pontuação Final em precisão completa.
+ * - Desempate por total de votos válidos e depois pela ordem do projeto.
+ * - Preservação estrita de empates reais (ex: dois projetos empatados em 1º recebem "1º Lugar (Empate)", e o seguinte recebe "3º Lugar").
+ * - Projetos sem votos não possuem rank numérico (rank: null, tie: false) e exibem "Sem avaliações".
  */
 
 import type { ProjectDocument, ResultDocument } from '../types';
@@ -37,11 +46,11 @@ export interface ProjectScoringResult {
   totalVotes: number;
   hasEvaluations: boolean;
 
-  // Critérios dinâmicos por evento (Etapa 3)
+  // Critérios dinâmicos por evento
   criteriaScores?: CriterionScoreItem[];
 
-  // Configuração do Peso do Voto Popular (Etapa 4)
-  popularVoteWeight?: number;
+  // Configuração do Peso do Voto Popular (10% a 100%)
+  popularVoteWeight: number;
 
   // Valores brutos de ponto flutuante (precisão completa) ou null se sem votos
   rawInnovation: number | null;
@@ -91,21 +100,25 @@ export function calculateProjectScore(
   project: { id?: string; name: string; description?: string; bannerUrl?: string; order?: number; active?: boolean },
   resultDoc?: Partial<ResultDocument> | null,
   eventPopularWeight: number = 20,
-  configuredQuestions?: Array<{ id: string; title: string; position?: number }>
+  configuredQuestions?: Array<{ id: string; title: string; position?: number; active?: boolean }>
 ): ProjectScoringResult {
   const projectId = project.id || '';
-  const totalVotes = resultDoc?.totalVotes || 0;
-  const effectivePopularWeight =
-    resultDoc?.popularVoteWeight !== undefined && resultDoc.popularVoteWeight !== null
-      ? Number(resultDoc.popularVoteWeight)
-      : eventPopularWeight;
+  const totalVotes = Number(resultDoc?.totalVotes || 0);
 
-  // Ordena perguntas configuradas pela posição se informadas
+  // O peso configurado do evento é soberano. Se omitido, usa o do documento ou fallback de 20.
+  const effectivePopularWeight =
+    eventPopularWeight !== undefined && eventPopularWeight !== null && !isNaN(eventPopularWeight) && eventPopularWeight > 0
+      ? Number(eventPopularWeight)
+      : Number(resultDoc?.popularVoteWeight ?? 20);
+
+  // Ordena perguntas configuradas pela posição se informadas (somente perguntas ativas)
   const sortedQuestions = configuredQuestions
-    ? [...configuredQuestions].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    ? [...configuredQuestions]
+        .filter((q) => q.active !== false)
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
     : undefined;
 
-  // Caso 1: Projeto sem avaliações
+  // Caso 1: Projeto sem votos/avaliações
   if (totalVotes === 0) {
     const defaultScores: CriterionScoreItem[] | undefined = sortedQuestions && sortedQuestions.length > 0
       ? sortedQuestions.map((q) => ({
@@ -145,107 +158,120 @@ export function calculateProjectScore(
   }
 
   // Caso 2: Projeto com avaliações registradas
-  // Extrai ou reconstrói as somas para precisão completa
-  const sumInnovation =
-    resultDoc?.sumInnovation !== undefined
-      ? resultDoc.sumInnovation
-      : (resultDoc?.averageInnovation || 0) * totalVotes;
-
-  const sumImpact =
-    resultDoc?.sumImpact !== undefined
-      ? resultDoc.sumImpact
-      : (resultDoc?.averageImpact || 0) * totalVotes;
-
-  const sumDevelopment =
-    resultDoc?.sumDevelopment !== undefined
-      ? resultDoc.sumDevelopment
-      : (resultDoc?.averageDevelopment || 0) * totalVotes;
+  // Extrai métricas das perguntas gravadas em questionsMetrics
+  const qMetrics: any[] = Array.isArray(resultDoc?.questionsMetrics) ? resultDoc.questionsMetrics : [];
 
   // Médias individuais clássicas (legadas)
-  const rawInnovation = totalVotes > 0 ? sumInnovation / totalVotes : null;
-  const rawImpact = totalVotes > 0 ? sumImpact / totalVotes : null;
-  const rawDevelopment = totalVotes > 0 ? sumDevelopment / totalVotes : null;
+  const sumInnovation = resultDoc?.sumInnovation !== undefined
+    ? Number(resultDoc.sumInnovation)
+    : (resultDoc?.averageInnovation ? Number(resultDoc.averageInnovation) * totalVotes : 0);
 
-  // Critérios dinâmicos (Etapa 3 / Etapa 5)
+  const sumImpact = resultDoc?.sumImpact !== undefined
+    ? Number(resultDoc.sumImpact)
+    : (resultDoc?.averageImpact ? Number(resultDoc.averageImpact) * totalVotes : 0);
+
+  const sumDevelopment = resultDoc?.sumDevelopment !== undefined
+    ? Number(resultDoc.sumDevelopment)
+    : (resultDoc?.averageDevelopment ? Number(resultDoc.averageDevelopment) * totalVotes : 0);
+
+  const rawInnovation = totalVotes > 0 && resultDoc?.averageInnovation !== undefined && resultDoc.averageInnovation !== null
+    ? Number(resultDoc.averageInnovation)
+    : (totalVotes > 0 && sumInnovation > 0 ? sumInnovation / totalVotes : null);
+
+  const rawImpact = totalVotes > 0 && resultDoc?.averageImpact !== undefined && resultDoc.averageImpact !== null
+    ? Number(resultDoc.averageImpact)
+    : (totalVotes > 0 && sumImpact > 0 ? sumImpact / totalVotes : null);
+
+  const rawDevelopment = totalVotes > 0 && resultDoc?.averageDevelopment !== undefined && resultDoc.averageDevelopment !== null
+    ? Number(resultDoc.averageDevelopment)
+    : (totalVotes > 0 && sumDevelopment > 0 ? sumDevelopment / totalVotes : null);
+
+  // Mapeamento dinâmico dos critérios do evento
   let criteriaScores: CriterionScoreItem[] | undefined = undefined;
 
   if (sortedQuestions && sortedQuestions.length > 0) {
-    // Alinha estritamente com as perguntas cadastradas para o evento
     criteriaScores = sortedQuestions.map((q) => {
-      const qm = (resultDoc?.questionsMetrics || []).find(
-        (m: any) => m.question_id === q.id || m.id === q.id || m.title === q.title
+      // 1. Procura por correspondência exata de ID ou título
+      const qm = qMetrics.find((m: any) =>
+        (m.question_id && m.question_id === q.id) ||
+        (m.id && m.id === q.id) ||
+        (m.title && m.title.trim().toLowerCase() === q.title.trim().toLowerCase())
       );
 
-      if (qm && typeof qm.average_score === 'number') {
-        return {
-          id: q.id,
-          title: q.title,
-          average: qm.average_score,
-          formatted: formatScore(qm.average_score),
-        };
+      let qAvg: number | null = null;
+      if (qm) {
+        if (typeof qm.average_score === 'number' && (qm.total_answers === undefined || qm.total_answers > 0 || qm.average_score > 0)) {
+          qAvg = Number(qm.average_score);
+        } else if (typeof qm.sum_score === 'number' && typeof qm.total_answers === 'number' && qm.total_answers > 0) {
+          qAvg = Number(qm.sum_score) / Number(qm.total_answers);
+        }
       }
 
-      // Fallback para métricas históricas de inovação/impacto/desenvolvimento
-      const lower = q.title.toLowerCase();
-      if (lower.includes('inova') && rawInnovation !== null) {
-        return { id: q.id, title: q.title, average: rawInnovation, formatted: formatScore(rawInnovation) };
-      }
-      if (lower.includes('impact') && rawImpact !== null) {
-        return { id: q.id, title: q.title, average: rawImpact, formatted: formatScore(rawImpact) };
-      }
-      if ((lower.includes('desenv') || lower.includes('tecnol')) && rawDevelopment !== null) {
-        return { id: q.id, title: q.title, average: rawDevelopment, formatted: formatScore(rawDevelopment) };
+      // 2. Fallback para métricas clássicas se o nome coincidir com critérios padrão
+      if (qAvg === null) {
+        const lower = q.title.toLowerCase();
+        if (lower.includes('inova') && rawInnovation !== null) {
+          qAvg = rawInnovation;
+        } else if (lower.includes('impact') && rawImpact !== null) {
+          qAvg = rawImpact;
+        } else if ((lower.includes('desenv') || lower.includes('tecnol')) && rawDevelopment !== null) {
+          qAvg = rawDevelopment;
+        }
       }
 
       return {
         id: q.id,
         title: q.title,
-        average: null,
-        formatted: 'Sem avaliações',
+        average: qAvg,
+        formatted: qAvg !== null ? formatScore(qAvg) : 'Sem avaliações',
       };
     });
-  } else if (resultDoc?.questionsMetrics && Array.isArray(resultDoc.questionsMetrics) && resultDoc.questionsMetrics.length > 0) {
-    criteriaScores = resultDoc.questionsMetrics.map((qm: any) => ({
-      id: qm.question_id || qm.id || '',
-      title: qm.title || 'Critério',
-      average: typeof qm.average_score === 'number' ? qm.average_score : null,
-      formatted: formatScore(qm.average_score),
-    }));
+  } else if (qMetrics.length > 0) {
+    criteriaScores = qMetrics.map((qm: any) => {
+      const avg = typeof qm.average_score === 'number'
+        ? Number(qm.average_score)
+        : (qm.total_answers > 0 ? Number(qm.sum_score) / Number(qm.total_answers) : null);
+      return {
+        id: qm.question_id || qm.id || '',
+        title: qm.title || 'Critério',
+        average: avg,
+        formatted: avg !== null ? formatScore(avg) : 'Sem avaliações',
+      };
+    });
   }
 
-  // Média Geral = soma de todas as notas válidas / quantidade total de critérios avaliados
+  // 2.2. MÉDIA GERAL DO PROJETO:
+  // Soma das médias das perguntas válidas ÷ Quantidade de perguntas com avaliação válida
+  // Critérios sem avaliação NÃO entram no cálculo e não reduzem a média.
   let calculatedGeneral: number | null = null;
   if (criteriaScores && criteriaScores.length > 0) {
-    const validScores = criteriaScores.filter((c) => c.average !== null);
+    const validScores = criteriaScores.filter((c) => c.average !== null && !isNaN(c.average));
     if (validScores.length > 0) {
       calculatedGeneral = validScores.reduce((acc, c) => acc + c.average!, 0) / validScores.length;
     }
   }
 
-  if (calculatedGeneral === null && rawInnovation !== null && rawImpact !== null && rawDevelopment !== null) {
-    calculatedGeneral = (rawInnovation + rawImpact + rawDevelopment) / 3;
+  if (calculatedGeneral === null) {
+    const legacyValid = [rawInnovation, rawImpact, rawDevelopment].filter((s): s is number => s !== null && !isNaN(s));
+    if (legacyValid.length > 0) {
+      calculatedGeneral = legacyValid.reduce((acc, s) => acc + s, 0) / legacyValid.length;
+    }
   }
 
-  const rawGeneral =
-    resultDoc?.averageGeneral !== undefined && resultDoc.averageGeneral !== null
-      ? resultDoc.averageGeneral
-      : calculatedGeneral;
+  // Se ainda for null mas o banco possuir averageGeneral válido (> 0)
+  const rawGeneral: number | null = calculatedGeneral !== null
+    ? calculatedGeneral
+    : (resultDoc?.averageGeneral !== undefined && resultDoc.averageGeneral !== null && Number(resultDoc.averageGeneral) > 0
+        ? Number(resultDoc.averageGeneral)
+        : null);
 
-  // Percentual = (Média Geral / 5) * 100
-  const rawPercentage =
-    resultDoc?.percentage !== undefined && resultDoc.percentage !== null
-      ? resultDoc.percentage
-      : rawGeneral !== null
-      ? (rawGeneral / 5) * 100
-      : null;
+  // 2.3. NOTA NORMALIZADA (PERCENTUAL):
+  // (Média Geral ÷ 5) × 100
+  const rawPercentage = rawGeneral !== null ? (rawGeneral / 5.0) * 100.0 : null;
 
-  // Pontos do Voto Popular = (Média Geral / 5) * peso configurado
-  const rawPoints =
-    resultDoc?.popularPoints !== undefined && resultDoc.popularPoints !== null
-      ? resultDoc.popularPoints
-      : rawGeneral !== null
-      ? (rawGeneral / 5) * effectivePopularWeight
-      : null;
+  // 2.4. NOTA DO VOTO POPULAR (PONTUAÇÃO FINAL):
+  // (Média Geral ÷ 5) × Peso Configurado (Máximo = Peso Configurado)
+  const rawPoints = rawGeneral !== null ? (rawGeneral / 5.0) * effectivePopularWeight : null;
 
   return {
     projectId,
@@ -255,7 +281,7 @@ export function calculateProjectScore(
     order: project.order ?? 1,
     active: project.active ?? true,
     totalVotes,
-    hasEvaluations: true,
+    hasEvaluations: rawGeneral !== null,
     criteriaScores,
     popularVoteWeight: effectivePopularWeight,
     rawInnovation,
@@ -285,11 +311,15 @@ export function rankProjects(items: ProjectScoringResult[]): ProjectScoringResul
 
   // Ordena os avaliados por Média Geral decrescente (usando precisão completa float)
   evaluated.sort((a, b) => {
-    if (b.rawGeneral! !== a.rawGeneral!) {
+    if (Math.abs(b.rawGeneral! - a.rawGeneral!) > 1e-9) {
       return b.rawGeneral! - a.rawGeneral!;
     }
-    // Desempate por Pontos / Total de votos se necessário
-    return (b.totalVotes || 0) - (a.totalVotes || 0);
+    // Desempate secundário por Total de Votos
+    if ((b.totalVotes || 0) !== (a.totalVotes || 0)) {
+      return (b.totalVotes || 0) - (a.totalVotes || 0);
+    }
+    // Desempate terciário por ordem do projeto
+    return a.order - b.order;
   });
 
   // Ordena os não avaliados pela ordem sequencial do evento
@@ -341,7 +371,7 @@ export function buildRankedResults(
   projects: (ProjectDocument | { id: string; name: string; description?: string; bannerUrl?: string; order?: number; active?: boolean })[],
   resultsMap: Map<string, Partial<ResultDocument>> | Record<string, Partial<ResultDocument>>,
   eventPopularWeight: number = 20,
-  configuredQuestions?: Array<{ id: string; title: string; position?: number }>
+  configuredQuestions?: Array<{ id: string; title: string; position?: number; active?: boolean }>
 ): ProjectScoringResult[] {
   const getDoc = (id: string): Partial<ResultDocument> | undefined => {
     if (resultsMap instanceof Map) {
