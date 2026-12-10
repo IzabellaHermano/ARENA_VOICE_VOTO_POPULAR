@@ -420,7 +420,7 @@ export const BigScreenPresentationPage: React.FC = () => {
     });
   }, [projects, effectiveResultsForPodium, effectiveSettingsForPodium, questions, targetEventId]);
 
-  const { rankedResults, useArenaVoice, firstPlace, secondPlace, thirdPlace, otherPlaces } = standings;
+  const { useArenaVoice, firstPlace, secondPlace, thirdPlace, otherPlaces } = standings;
 
   // Votos confirmados da rodada ativa
   const roundVotesCount = useMemo(() => {

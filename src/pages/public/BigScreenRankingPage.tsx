@@ -137,7 +137,7 @@ export const BigScreenRankingPage: React.FC = () => {
     });
   }, [projects, effectiveResultsForPodium, effectiveSettingsForPodium, questions, targetEventId]);
 
-  const { rankedResults, useArenaVoice, firstPlace, secondPlace, thirdPlace, otherPlaces } = standings;
+  const { useArenaVoice, firstPlace, secondPlace, thirdPlace, otherPlaces } = standings;
 
   // Controle de Tela Cheia
   const toggleFullscreen = () => {
