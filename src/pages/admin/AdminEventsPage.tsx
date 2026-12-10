@@ -831,7 +831,7 @@ export const AdminEventsPage: React.FC = () => {
               {/* Upload de Imagem no Banner do Evento */}
               <EventBannerUpload
                 currentBannerUrl={formBannerUrl}
-                onBannerUploaded={(url) => setFormBannerUrl(url)}
+                onBannerUploaded={(url: string) => setFormBannerUrl(url)}
                 onBannerRemoved={() => setFormBannerUrl('')}
               />
 
