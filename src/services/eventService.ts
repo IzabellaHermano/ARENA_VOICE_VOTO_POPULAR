@@ -260,9 +260,46 @@ export function mapResultRow(row: any): ResultDocument {
     arenaVoiceWeight: row.arena_voice_weight !== undefined && row.arena_voice_weight !== null ? Number(row.arena_voice_weight) : 0,
     finalScore: row.final_score !== undefined && row.final_score !== null ? Number(row.final_score) : null,
     chairsBreakdown,
-    hasChairRecord: Boolean(row.has_chair_record ?? (chairsBreakdown.length > 0 && row.final_score !== null)),
+    hasChairRecord: Boolean(
+      row.has_chair_record ??
+        ((chairsBreakdown.length > 0 && row.final_score !== null) ||
+          Number(row.arena_voice_turned_count || 0) > 0)
+    ),
     updatedAt: { seconds: Math.floor(new Date(row.updated_at || Date.now()).getTime() / 1000), nanoseconds: 0 } as any,
   };
+}
+
+const RESULTS_EXTENDED_COLUMNS =
+  'id, event_id, project_id, total_votes, sum_innovation, sum_impact, sum_development, average_innovation, average_impact, average_development, average_general, percentage, popular_points, popular_vote_weight, questions_metrics, arena_voice_turned_count, arena_voice_turned_weight, arena_voice_total_weight, arena_voice_percentage, arena_voice_points, arena_voice_weight, final_score, chairs_breakdown, updated_at' as const;
+
+const RESULTS_LEGACY_COLUMNS =
+  'id, event_id, project_id, total_votes, sum_innovation, sum_impact, sum_development, average_innovation, average_impact, average_development, average_general, percentage, popular_points, questions_metrics, updated_at' as const;
+
+async function selectResultsWithFallback(filters: { eventId?: string; id?: string }): Promise<{ data: any; error: any }> {
+  const executeQuery = async (
+    columns: typeof RESULTS_EXTENDED_COLUMNS | typeof RESULTS_LEGACY_COLUMNS
+  ): Promise<{ data: any; error: any }> => {
+    const base = supabase.from('results').select<string, Record<string, any>>(columns);
+    if (filters.id) {
+      return await base.eq('id', filters.id).maybeSingle();
+    }
+    if (filters.eventId) {
+      return await base.eq('event_id', filters.eventId);
+    }
+    return await base;
+  };
+
+  const primary = await executeQuery(RESULTS_EXTENDED_COLUMNS);
+  if (!primary.error) {
+    return primary;
+  }
+
+  const msg = (primary.error.message || '').toLowerCase();
+  if (primary.error.code === '42703' || msg.includes('column')) {
+    return await executeQuery(RESULTS_LEGACY_COLUMNS);
+  }
+
+  return primary;
 }
 
 export const EventService = {
@@ -1358,12 +1395,7 @@ export const EventService = {
 
     const fetchResult = async () => {
       try {
-        const safeColumns = 'id, event_id, project_id, total_votes, sum_innovation, sum_impact, sum_development, average_innovation, average_impact, average_development, average_general, percentage, popular_points, questions_metrics, updated_at';
-        const { data, error } = await supabase
-          .from('results')
-          .select(safeColumns)
-          .eq('id', resultDocId)
-          .maybeSingle();
+        const { data, error } = await selectResultsWithFallback({ id: resultDocId });
 
         if (!isSubscribed) return;
         if (error && onError) {
@@ -1442,15 +1474,11 @@ export const EventService = {
 
     const fetchAllResults = async () => {
       try {
-        const safeColumns = 'id, event_id, project_id, total_votes, sum_innovation, sum_impact, sum_development, average_innovation, average_impact, average_development, average_general, percentage, popular_points, questions_metrics, updated_at';
         let resultsRows: any[] | null = null;
 
-        const { data, error } = await supabase
-          .from('results')
-          .select(safeColumns)
-          .eq('event_id', eventId);
+        const { data, error } = await selectResultsWithFallback({ eventId });
 
-        if (!error && data) {
+        if (!error && Array.isArray(data)) {
           resultsRows = data;
         } else {
           // Fallback resiliente via RPC administrativa (bypassa restrições pontuais de colunas)

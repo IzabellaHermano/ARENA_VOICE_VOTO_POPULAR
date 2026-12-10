@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { ArenaLogo } from '@/components/branding';
 import { EventService, mapResultRow } from '@/services/eventService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
-import { ProjectDocument, ResultDocument, EventDocument, EventSettings } from '@/types';
+import { ProjectDocument, ResultDocument, EventDocument, EventSettings, ArenaVoiceBoardData, ArenaChairBreakdownItem } from '@/types';
 import { SettingsService } from '@/services/settingsService';
 import { QuestionService } from '@/services/questionService';
+import { ArenaVoiceService } from '@/services/arenaVoiceService';
+import { supabase, isSupabaseConfigured } from '@/supabase/client';
 import { EventQuestion } from '@/types/supabase';
 import { buildRankedResults, ProjectScoringResult } from '@/utils/scoring';
 import {
@@ -49,6 +51,7 @@ export const AdminResultsPage: React.FC = () => {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'cards' | 'charts' | 'table'>('cards');
   const [eventSettings, setEventSettings] = useState<EventSettings | null>(null);
+  const [arenaBoard, setArenaBoard] = useState<ArenaVoiceBoardData | null>(null);
 
   // Limpa o cache ao alternar de evento para evitar mistura de dados (Teste C)
   useEffect(() => {
@@ -57,6 +60,7 @@ export const AdminResultsPage: React.FC = () => {
     setQuestions([]);
     setActiveEvent(null);
     setEventSettings(null);
+    setArenaBoard(null);
     setIsLoading(true);
   }, [activeEventId]);
 
@@ -130,12 +134,154 @@ export const AdminResultsPage: React.FC = () => {
 
   const useArenaVoice = Boolean(eventSettings?.useArenaVoice);
 
+  // 3.1 Sincroniza em tempo real as marcações das cadeiras e pesos quando Arena Voice estiver ativo
+  useEffect(() => {
+    if (!activeEventId || !useArenaVoice) {
+      setArenaBoard(null);
+      return;
+    }
+
+    let isSubscribed = true;
+
+    const refreshArenaData = async () => {
+      try {
+        const boardData = await ArenaVoiceService.getBoard(activeEventId);
+        if (isSubscribed) {
+          setArenaBoard(boardData);
+        }
+      } catch (err) {
+        console.warn('Aviso getBoard em Resultados:', err);
+      }
+    };
+
+    refreshArenaData();
+
+    if (!isSupabaseConfigured) {
+      return () => {
+        isSubscribed = false;
+      };
+    }
+
+    const handleChairUpdate = () => {
+      refreshArenaData();
+      EventService.getAdminResults(activeEventId)
+        .then((res) => {
+          if (isSubscribed && res?.results) {
+            setResultsList(res.results.map(mapResultRow));
+          }
+        })
+        .catch(() => {});
+    };
+
+    const chairChannel = supabase
+      .channel(`results_arena_chairs_${activeEventId}_${Date.now()}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_chair_evaluations', filter: `event_id=eq.${activeEventId}` },
+        handleChairUpdate
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_arena_chairs', filter: `event_id=eq.${activeEventId}` },
+        handleChairUpdate
+      )
+      .subscribe();
+
+    return () => {
+      isSubscribed = false;
+      supabase.removeChannel(chairChannel);
+    };
+  }, [activeEventId, useArenaVoice]);
+
   // 4. Constrói o ranking matemático oficial respeitando todas as regras (com ou sem Arena Voice)
   const rankedResults: ProjectScoringResult[] = useMemo(() => {
     const resultsMap = new Map<string, ResultDocument>();
     resultsList.forEach((r) => {
       resultsMap.set(r.projectId, r);
     });
+
+    // Enriquece/sincroniza com dados diretos das cadeiras caso results ainda não tenha sido reconciliado
+    if (useArenaVoice && arenaBoard && arenaBoard.projects.length > 0) {
+      const totalChairWeight =
+        arenaBoard.totalChairWeight > 0
+          ? arenaBoard.totalChairWeight
+          : arenaBoard.chairs.reduce((acc, c) => acc + Number(c.weight || 0), 0);
+      const arenaWeightPct = Number(eventSettings?.arenaVoiceWeight ?? arenaBoard.arenaVoiceWeight ?? 0);
+
+      arenaBoard.projects.forEach((bp) => {
+        const existing = resultsMap.get(bp.projectId);
+        const breakdownFromBoard: ArenaChairBreakdownItem[] = bp.chairStates.map((c) => ({
+          chair_number: c.chairNumber,
+          label: c.label,
+          weight: c.weight,
+          turned: c.turned,
+        }));
+
+        const turnedCount = bp.chairStates.filter((c) => c.turned).length;
+        const turnedWeight = bp.chairStates
+          .filter((c) => c.turned)
+          .reduce((acc, c) => acc + Number(c.weight || 0), 0);
+        const arenaPct = totalChairWeight > 0 ? (turnedWeight / totalChairWeight) * 100 : 0;
+        const arenaPts = totalChairWeight > 0 ? (turnedWeight / totalChairWeight) * arenaWeightPct : 0;
+        const boardHasRecord = Boolean(bp.hasChairRecord || turnedCount > 0);
+
+        if (!existing) {
+          resultsMap.set(bp.projectId, {
+            id: `${activeEventId}_${bp.projectId}`,
+            eventId: activeEventId,
+            projectId: bp.projectId,
+            totalVotes: 0,
+            sumInnovation: 0,
+            sumImpact: 0,
+            sumDevelopment: 0,
+            averageInnovation: null,
+            averageImpact: null,
+            averageDevelopment: null,
+            averageGeneral: null,
+            percentage: null,
+            popularPoints: null,
+            popularVoteWeight: eventSettings?.popularVoteWeight ?? arenaBoard.popularVoteWeight ?? 50,
+            questionsMetrics: [],
+            arenaVoiceTurnedCount: turnedCount,
+            arenaVoiceTurnedWeight: turnedWeight,
+            arenaVoiceTotalWeight: totalChairWeight,
+            arenaVoicePercentage: arenaPct,
+            arenaVoicePoints: arenaPts,
+            arenaVoiceWeight: arenaWeightPct,
+            finalScore: boardHasRecord ? arenaPts : null,
+            chairsBreakdown: breakdownFromBoard,
+            hasChairRecord: boardHasRecord,
+            updatedAt: { seconds: Math.floor(Date.now() / 1000), nanoseconds: 0 } as any,
+          });
+        } else {
+          // Garante consistência caso results esteja sem breakdown atualizado ou com total desatualizado
+          const existingTurned = existing.arenaVoiceTurnedCount ?? 0;
+          const needsBoardSync =
+            !existing.chairsBreakdown ||
+            existing.chairsBreakdown.length === 0 ||
+            existingTurned !== turnedCount ||
+            (boardHasRecord && !existing.hasChairRecord);
+
+          if (needsBoardSync) {
+            const popPts = existing.totalVotes > 0 ? (existing.popularPoints ?? 0) : 0;
+            const effectiveHasAny = existing.totalVotes > 0 || boardHasRecord;
+            resultsMap.set(bp.projectId, {
+              ...existing,
+              arenaVoiceTurnedCount: turnedCount,
+              arenaVoiceTurnedWeight: turnedWeight,
+              arenaVoiceTotalWeight: totalChairWeight,
+              arenaVoicePercentage: arenaPct,
+              arenaVoicePoints: arenaPts,
+              arenaVoiceWeight: arenaWeightPct,
+              chairsBreakdown: breakdownFromBoard,
+              hasChairRecord: Boolean(existing.hasChairRecord || boardHasRecord),
+              finalScore: effectiveHasAny ? popPts + arenaPts : null,
+            });
+          }
+        }
+      });
+    }
+
     return buildRankedResults(
       projects,
       resultsMap,
@@ -150,8 +296,10 @@ export const AdminResultsPage: React.FC = () => {
         : undefined
     );
   }, [
+    activeEventId,
     projects,
     resultsList,
+    arenaBoard,
     eventSettings?.popularVoteWeight,
     eventSettings?.useArenaVoice,
     eventSettings?.arenaVoiceWeight,
