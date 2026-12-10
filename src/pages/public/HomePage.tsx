@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArenaLogo } from '@/components/branding';
 import { VotingButton } from '@/components/voting';
@@ -10,9 +10,19 @@ import { Users, Star, TrendingUp, Play, Loader2, Sparkles, X, ChevronRight } fro
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { currentRound, hasVotedCurrentProject, isLoading } = useVoting();
   const [activeEvents, setActiveEvents] = useState<EventDocument[]>([]);
   const [showEventSelector, setShowEventSelector] = useState(false);
+
+  const queryEventId = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(location.search);
+      return sp.get('event') || sp.get('evento') || null;
+    } catch {
+      return null;
+    }
+  }, [location.search]);
 
   useEffect(() => {
     EventService.listEvents()
@@ -24,6 +34,10 @@ export const HomePage: React.FC = () => {
   }, []);
 
   const handleStartVoting = () => {
+    if (queryEventId) {
+      navigate(`/votar/${encodeURIComponent(queryEventId)}`);
+      return;
+    }
     if (activeEvents.length > 1) {
       setShowEventSelector(true);
       return;

@@ -37,7 +37,7 @@ export function getPublicAppOrigin(): string {
 export function getPublicVotingUrl(eventId?: string): string {
   const origin = getPublicAppOrigin();
   if (eventId && eventId.trim()) {
-    return `${origin}/votar/${encodeURIComponent(eventId.trim())}`;
+    return `${origin}/votar?event=${encodeURIComponent(eventId.trim())}`;
   }
   return `${origin}/votar`;
 }
