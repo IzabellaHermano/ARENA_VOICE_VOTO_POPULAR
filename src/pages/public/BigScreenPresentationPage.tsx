@@ -22,7 +22,7 @@ import {
   formatCountdown,
   getConfiguredVotingDuration,
 } from '@/utils/approvalCalculator';
-import { buildRankedResults } from '@/utils/scoring';
+import { computeUnifiedEventStandings } from '@/utils/scoring';
 import { getPublicVotingUrl } from '@/utils/url';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -69,7 +69,12 @@ export const BigScreenPresentationPage: React.FC = () => {
         setActiveDbEventId(running.id);
       } else {
         const latest = evList.find((e) => e.status === 'active');
-        if (latest?.id) setActiveDbEventId(latest.id);
+        if (latest?.id) {
+          setActiveDbEventId(latest.id);
+        } else {
+          const latestPublished = evList.find((e) => Boolean(e.resultsPublished));
+          if (latestPublished?.id) setActiveDbEventId(latestPublished.id);
+        }
       }
     });
 
@@ -97,6 +102,24 @@ export const BigScreenPresentationPage: React.FC = () => {
   const [hasStartedAnyRound, setHasStartedAnyRound] = useState(false);
   const [eventSettings, setEventSettings] = useState<EventSettings | null>(null);
   const [questions, setQuestions] = useState<EventQuestion[]>([]);
+  const [podiumOverride, setPodiumOverride] = useState<{
+    useArenaVoice: boolean;
+    popularVoteWeight: number;
+    arenaVoiceWeight: number;
+    chairsCount: number;
+    results: ResultDocument[];
+  } | null>(null);
+
+  // Limpa estados locais ao alternar o evento do Telão para evitar mistura de configurações legadas
+  useEffect(() => {
+    setActiveEvent(null);
+    setActiveRound(null);
+    setProjects([]);
+    setResultsList([]);
+    setEventSettings(null);
+    setQuestions([]);
+    setPodiumOverride(null);
+  }, [targetEventId]);
 
   // Escuta configurações do evento ativo em tempo real
   useEffect(() => {
@@ -181,6 +204,35 @@ export const BigScreenPresentationPage: React.FC = () => {
     });
     return () => unsub();
   }, [targetEventId]);
+
+  // 5.1 Sincroniza com a fonte oficial pública (Voto Popular + Cadeiras Arena Voice) quando publicado
+  useEffect(() => {
+    if (!targetEventId || !activeEvent?.resultsPublished) {
+      setPodiumOverride(null);
+      return;
+    }
+
+    let isSubscribed = true;
+
+    const loadPublicPodium = async () => {
+      const podium = await EventService.getPublicPodium(targetEventId);
+      if (isSubscribed && podium && podium.published && podium.results.length > 0) {
+        setPodiumOverride({
+          useArenaVoice: podium.useArenaVoice,
+          popularVoteWeight: podium.popularVoteWeight,
+          arenaVoiceWeight: podium.arenaVoiceWeight,
+          chairsCount: podium.chairsCount,
+          results: podium.results,
+        });
+      }
+    };
+
+    loadPublicPodium();
+
+    return () => {
+      isSubscribed = false;
+    };
+  }, [targetEventId, activeEvent?.resultsPublished, resultsList.length]);
 
   // 6. Atualiza duração configurada ao montar
   useEffect(() => {
@@ -339,34 +391,36 @@ export const BigScreenPresentationPage: React.FC = () => {
     return autoState;
   }, [displayMode, autoState, activeEvent?.resultsPublished, activeRound?.status, activeProject]);
 
-  // Ranking calculado para o Pódio Oficial
-  const useArenaVoice = Boolean(eventSettings?.useArenaVoice);
+  // Ranking calculado pela Fonte Única de Verdade (idêntica ao Painel Administrativo)
+  const effectiveSettingsForPodium: Partial<EventSettings> | null = useMemo(() => {
+    if (!podiumOverride) return eventSettings;
+    return {
+      ...(eventSettings || { eventId: targetEventId, defaultRoundDuration: 60, showRealtimeScreen: true }),
+      useArenaVoice: eventSettings?.useArenaVoice || podiumOverride.useArenaVoice,
+      popularVoteWeight: eventSettings?.popularVoteWeight ?? podiumOverride.popularVoteWeight,
+      arenaVoiceWeight: eventSettings?.arenaVoiceWeight || podiumOverride.arenaVoiceWeight,
+      chairsCount: eventSettings?.chairsCount || podiumOverride.chairsCount,
+    };
+  }, [eventSettings, podiumOverride, targetEventId]);
 
-  const rankedResults = useMemo(() => {
-    const resultsMap = new Map<string, ResultDocument>();
-    resultsList.forEach((r) => resultsMap.set(r.projectId, r));
-    return buildRankedResults(
+  const effectiveResultsForPodium = useMemo(() => {
+    if (podiumOverride && podiumOverride.results.length > 0) {
+      return podiumOverride.results;
+    }
+    return resultsList;
+  }, [podiumOverride, resultsList]);
+
+  const standings = useMemo(() => {
+    return computeUnifiedEventStandings({
       projects,
-      resultsMap,
-      eventSettings?.popularVoteWeight ?? 20,
+      resultsList: effectiveResultsForPodium,
+      eventSettings: effectiveSettingsForPodium,
       questions,
-      useArenaVoice
-        ? {
-            useArenaVoice: true,
-            arenaVoiceWeight: eventSettings?.arenaVoiceWeight ?? 0,
-            chairsCount: eventSettings?.chairsCount ?? 0,
-          }
-        : undefined
-    );
-  }, [
-    projects,
-    resultsList,
-    eventSettings?.popularVoteWeight,
-    eventSettings?.arenaVoiceWeight,
-    eventSettings?.chairsCount,
-    useArenaVoice,
-    questions,
-  ]);
+      eventId: targetEventId,
+    });
+  }, [projects, effectiveResultsForPodium, effectiveSettingsForPodium, questions, targetEventId]);
+
+  const { rankedResults, useArenaVoice, firstPlace, secondPlace, thirdPlace, otherPlaces } = standings;
 
   // Votos confirmados da rodada ativa
   const roundVotesCount = useMemo(() => {
@@ -473,12 +527,7 @@ export const BigScreenPresentationPage: React.FC = () => {
     }
   }, [displayMode, autoState]);
 
-  const firstPlace = rankedResults.find((p) => p.rank === 1 && p.hasEvaluations);
-  const secondPlace = rankedResults.find((p) => p.rank === 2 && p.hasEvaluations);
-  const thirdPlace = rankedResults.find((p) => p.rank === 3 && p.hasEvaluations);
-  const otherPlaces = rankedResults.filter(
-    (p) => p !== firstPlace && p !== secondPlace && p !== thirdPlace
-  );
+  // Pódio extraído diretamente da fonte única de cálculo (standings)
 
   return (
     <div className="min-h-screen bg-[#050810] text-white p-4 sm:p-6 lg:p-8 flex flex-col justify-between relative overflow-hidden select-none">

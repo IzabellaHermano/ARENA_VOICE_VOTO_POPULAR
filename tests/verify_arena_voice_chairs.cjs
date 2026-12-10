@@ -501,4 +501,141 @@ assert.strictEqual(afterNewMark.rawArenaVoicePoints, 40);
 assert.strictEqual(afterNewMark.rawPoints, 40);
 assert.strictEqual(afterNewMark.rawFinalScore, 80);
 
-console.log('Todos os 12 cenários de integração matemática e projeção do Arena Voice + Voto Popular passaram com sucesso!');
+// ============================================================================
+// CENÁRIOS OFICIAIS DO PÓDIO UNIFICADO (ADMIN == TELÃO)
+// ============================================================================
+function computeUnifiedEventStandingsMirror({ projects, resultsList, eventSettings }) {
+  const resultsMap = new Map();
+  resultsList.forEach((r) => resultsMap.set(r.projectId, r));
+
+  const hasArenaDataInResults = resultsList.some(
+    (r) =>
+      Number(r.arenaVoiceWeight || 0) > 0 ||
+      Number(r.arenaVoiceTotalWeight || 0) > 0 ||
+      (Array.isArray(r.chairsBreakdown) && r.chairsBreakdown.length > 0)
+  );
+  const useArenaVoice = Boolean(eventSettings?.useArenaVoice || hasArenaDataInResults);
+  const popularVoteWeight = Number(
+    eventSettings?.popularVoteWeight ??
+      resultsList.find((r) => r.popularVoteWeight !== undefined && r.popularVoteWeight !== null)?.popularVoteWeight ??
+      20
+  );
+  const arenaVoiceWeight = useArenaVoice
+    ? Number(
+        eventSettings?.arenaVoiceWeight ??
+          resultsList.find((r) => Number(r.arenaVoiceWeight || 0) > 0)?.arenaVoiceWeight ??
+          0
+      )
+    : 0;
+  const chairsCount = useArenaVoice
+    ? Number(
+        eventSettings?.chairsCount ||
+          resultsList.find((r) => Array.isArray(r.chairsBreakdown) && r.chairsBreakdown.length > 0)?.chairsBreakdown.length ||
+          0
+      )
+    : 0;
+
+  const calculated = projects.map((p) =>
+    calculateProjectScore(
+      p,
+      resultsMap.get(p.id),
+      popularVoteWeight,
+      undefined,
+      useArenaVoice ? { useArenaVoice: true, arenaVoiceWeight, chairsCount } : undefined
+    )
+  );
+  const rankedResults = rankProjects(calculated);
+  const firstPlace = rankedResults.find((p) => p.rank === 1 && p.hasEvaluations);
+  const secondPlace = rankedResults.find((p) => p.rank === 2 && p.hasEvaluations);
+  const thirdPlace = rankedResults.find((p) => p.rank === 3 && p.hasEvaluations);
+  const otherPlaces = rankedResults.filter((p) => p !== firstPlace && p !== secondPlace && p !== thirdPlace);
+  return { rankedResults, firstPlace, secondPlace, thirdPlace, otherPlaces, useArenaVoice };
+}
+
+// Cenário 1 Oficial: cadeira1 (41,7 + 30,0 = 71,7) vs cadeira2 (0,0 + 10,0 = 10,0)
+// Simula Telão mesmo quando eventSettings atrasou ou omitiu useArenaVoice, mas results possui chairsBreakdown/arenaVoiceWeight
+const podiumProjects = [
+  { id: 'c1', name: 'cadeira1', order: 1 },
+  { id: 'c2', name: 'cadeira2', order: 2 },
+];
+const podiumResults = [
+  mapResultRow({
+    id: 'ev_c1',
+    event_id: 'ev',
+    project_id: 'c1',
+    total_votes: 6,
+    average_general: 4.17, // (4.17 / 5) * 50 = 41.7 pontos
+    popular_points: 41.7,
+    popular_vote_weight: 50,
+    arena_voice_turned_count: 3,
+    arena_voice_turned_weight: 30,
+    arena_voice_total_weight: 50,
+    arena_voice_percentage: 60,
+    arena_voice_points: 30,
+    arena_voice_weight: 50,
+    final_score: 71.7,
+    chairs_breakdown: makeEqualChairs([true, true, true, false, false]),
+  }),
+  mapResultRow({
+    id: 'ev_c2',
+    event_id: 'ev',
+    project_id: 'c2',
+    total_votes: 0,
+    average_general: 0,
+    popular_points: 0,
+    popular_vote_weight: 50,
+    arena_voice_turned_count: 1,
+    arena_voice_turned_weight: 10,
+    arena_voice_total_weight: 50,
+    arena_voice_percentage: 20,
+    arena_voice_points: 10,
+    arena_voice_weight: 50,
+    final_score: 10,
+    chairs_breakdown: makeEqualChairs([false, true, false, false, false]),
+  }),
+];
+
+const adminPodium = computeUnifiedEventStandingsMirror({
+  projects: podiumProjects,
+  resultsList: podiumResults,
+  eventSettings: { useArenaVoice: true, popularVoteWeight: 50, arenaVoiceWeight: 50, chairsCount: 5 },
+});
+const telaoPodium = computeUnifiedEventStandingsMirror({
+  projects: podiumProjects,
+  resultsList: podiumResults,
+  eventSettings: null, // Mesmo antes de eventSettings carregar, results preserva Arena Voice!
+});
+
+assert.strictEqual(adminPodium.useArenaVoice, true);
+assert.strictEqual(telaoPodium.useArenaVoice, true);
+assert.strictEqual(adminPodium.firstPlace.name, 'cadeira1');
+assert.strictEqual(telaoPodium.firstPlace.name, 'cadeira1');
+assert.strictEqual(adminPodium.firstPlace.formattedFinalScore, '71,7');
+assert.strictEqual(telaoPodium.firstPlace.formattedFinalScore, '71,7');
+assert.strictEqual(adminPodium.firstPlace.formattedPopularContribution, '41,7');
+assert.strictEqual(telaoPodium.firstPlace.formattedPopularContribution, '41,7');
+assert.strictEqual(adminPodium.firstPlace.formattedArenaVoicePoints, '30,0');
+assert.strictEqual(telaoPodium.firstPlace.formattedArenaVoicePoints, '30,0');
+assert.strictEqual(adminPodium.secondPlace.formattedFinalScore, '10,0');
+assert.strictEqual(telaoPodium.secondPlace.formattedFinalScore, '10,0');
+
+// Cenário 2 Oficial: Projeto B com menor Voto Popular vence por conta das cadeiras
+const flipProjects = [
+  { id: 'pa', name: 'Projeto A (Maior Popular)', order: 1 },
+  { id: 'pb', name: 'Projeto B (Maior Arena Voice)', order: 2 },
+];
+const flipResults = [
+  { totalVotes: 10, averageGeneral: 4.5, chairsBreakdown: makeEqualChairs([true, false, false, false, false]), hasChairRecord: true, projectId: 'pa', arenaVoiceWeight: 50 }, // 45 + 10 = 55
+  { totalVotes: 10, averageGeneral: 3.5, chairsBreakdown: makeEqualChairs([true, true, true, true, false]), hasChairRecord: true, projectId: 'pb', arenaVoiceWeight: 50 }, // 35 + 40 = 75
+];
+const flipStandings = computeUnifiedEventStandingsMirror({
+  projects: flipProjects,
+  resultsList: flipResults,
+  eventSettings: { useArenaVoice: true, popularVoteWeight: 50, arenaVoiceWeight: 50, chairsCount: 5 },
+});
+assert.strictEqual(flipStandings.firstPlace.projectId, 'pb');
+assert.strictEqual(flipStandings.firstPlace.formattedFinalScore, '75,0');
+assert.strictEqual(flipStandings.secondPlace.projectId, 'pa');
+assert.strictEqual(flipStandings.secondPlace.formattedFinalScore, '55,0');
+
+console.log('Todos os cenários do Arena Voice + Pódio Unificado (Admin e Telão idênticos) passaram com sucesso!');

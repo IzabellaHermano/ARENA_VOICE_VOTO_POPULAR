@@ -3,13 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { ArenaLogo } from '@/components/branding';
 import { EventService, mapResultRow } from '@/services/eventService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
-import { ProjectDocument, ResultDocument, EventDocument, EventSettings, ArenaVoiceBoardData, ArenaChairBreakdownItem } from '@/types';
+import { ProjectDocument, ResultDocument, EventDocument, EventSettings, ArenaVoiceBoardData } from '@/types';
 import { SettingsService } from '@/services/settingsService';
 import { QuestionService } from '@/services/questionService';
 import { ArenaVoiceService } from '@/services/arenaVoiceService';
 import { supabase, isSupabaseConfigured } from '@/supabase/client';
 import { EventQuestion } from '@/types/supabase';
-import { buildRankedResults, ProjectScoringResult } from '@/utils/scoring';
+import { computeUnifiedEventStandings } from '@/utils/scoring';
 import {
   PublishResultsBanner,
   ProjectResultCard,
@@ -193,131 +193,28 @@ export const AdminResultsPage: React.FC = () => {
     };
   }, [activeEventId, useArenaVoice]);
 
-  // 4. Constrói o ranking matemático oficial respeitando todas as regras (com ou sem Arena Voice)
-  const rankedResults: ProjectScoringResult[] = useMemo(() => {
-    const resultsMap = new Map<string, ResultDocument>();
-    resultsList.forEach((r) => {
-      resultsMap.set(r.projectId, r);
-    });
-
-    // Enriquece/sincroniza com dados diretos das cadeiras caso results ainda não tenha sido reconciliado
-    if (useArenaVoice && arenaBoard && arenaBoard.projects.length > 0) {
-      const totalChairWeight =
-        arenaBoard.totalChairWeight > 0
-          ? arenaBoard.totalChairWeight
-          : arenaBoard.chairs.reduce((acc, c) => acc + Number(c.weight || 0), 0);
-      const arenaWeightPct = Number(eventSettings?.arenaVoiceWeight ?? arenaBoard.arenaVoiceWeight ?? 0);
-
-      arenaBoard.projects.forEach((bp) => {
-        const existing = resultsMap.get(bp.projectId);
-        const breakdownFromBoard: ArenaChairBreakdownItem[] = bp.chairStates.map((c) => ({
-          chair_number: c.chairNumber,
-          label: c.label,
-          weight: c.weight,
-          turned: c.turned,
-        }));
-
-        const turnedCount = bp.chairStates.filter((c) => c.turned).length;
-        const turnedWeight = bp.chairStates
-          .filter((c) => c.turned)
-          .reduce((acc, c) => acc + Number(c.weight || 0), 0);
-        const arenaPct = totalChairWeight > 0 ? (turnedWeight / totalChairWeight) * 100 : 0;
-        const arenaPts = totalChairWeight > 0 ? (turnedWeight / totalChairWeight) * arenaWeightPct : 0;
-        const boardHasRecord = Boolean(bp.hasChairRecord || turnedCount > 0);
-
-        if (!existing) {
-          resultsMap.set(bp.projectId, {
-            id: `${activeEventId}_${bp.projectId}`,
-            eventId: activeEventId,
-            projectId: bp.projectId,
-            totalVotes: 0,
-            sumInnovation: 0,
-            sumImpact: 0,
-            sumDevelopment: 0,
-            averageInnovation: null,
-            averageImpact: null,
-            averageDevelopment: null,
-            averageGeneral: null,
-            percentage: null,
-            popularPoints: null,
-            popularVoteWeight: eventSettings?.popularVoteWeight ?? arenaBoard.popularVoteWeight ?? 50,
-            questionsMetrics: [],
-            arenaVoiceTurnedCount: turnedCount,
-            arenaVoiceTurnedWeight: turnedWeight,
-            arenaVoiceTotalWeight: totalChairWeight,
-            arenaVoicePercentage: arenaPct,
-            arenaVoicePoints: arenaPts,
-            arenaVoiceWeight: arenaWeightPct,
-            finalScore: boardHasRecord ? arenaPts : null,
-            chairsBreakdown: breakdownFromBoard,
-            hasChairRecord: boardHasRecord,
-            updatedAt: { seconds: Math.floor(Date.now() / 1000), nanoseconds: 0 } as any,
-          });
-        } else {
-          // Garante consistência caso results esteja sem breakdown atualizado ou com total desatualizado
-          const existingTurned = existing.arenaVoiceTurnedCount ?? 0;
-          const needsBoardSync =
-            !existing.chairsBreakdown ||
-            existing.chairsBreakdown.length === 0 ||
-            existingTurned !== turnedCount ||
-            (boardHasRecord && !existing.hasChairRecord);
-
-          if (needsBoardSync) {
-            const popPts = existing.totalVotes > 0 ? (existing.popularPoints ?? 0) : 0;
-            const effectiveHasAny = existing.totalVotes > 0 || boardHasRecord;
-            resultsMap.set(bp.projectId, {
-              ...existing,
-              arenaVoiceTurnedCount: turnedCount,
-              arenaVoiceTurnedWeight: turnedWeight,
-              arenaVoiceTotalWeight: totalChairWeight,
-              arenaVoicePercentage: arenaPct,
-              arenaVoicePoints: arenaPts,
-              arenaVoiceWeight: arenaWeightPct,
-              chairsBreakdown: breakdownFromBoard,
-              hasChairRecord: Boolean(existing.hasChairRecord || boardHasRecord),
-              finalScore: effectiveHasAny ? popPts + arenaPts : null,
-            });
-          }
-        }
-      });
-    }
-
-    return buildRankedResults(
+  // 4. Fonte Única de Verdade: calcula o ranking combinado oficial (Voto Popular + Arena Voice)
+  const standings = useMemo(() => {
+    return computeUnifiedEventStandings({
       projects,
-      resultsMap,
-      eventSettings?.popularVoteWeight ?? 20,
+      resultsList,
+      eventSettings,
       questions,
-      useArenaVoice
-        ? {
-            useArenaVoice: true,
-            arenaVoiceWeight: eventSettings?.arenaVoiceWeight ?? 0,
-            chairsCount: eventSettings?.chairsCount ?? 0,
-          }
-        : undefined
-    );
-  }, [
-    activeEventId,
-    projects,
-    resultsList,
-    arenaBoard,
-    eventSettings?.popularVoteWeight,
-    eventSettings?.useArenaVoice,
-    eventSettings?.arenaVoiceWeight,
-    eventSettings?.chairsCount,
-    useArenaVoice,
-    questions,
-  ]);
+      arenaBoard,
+      eventId: activeEventId,
+    });
+  }, [activeEventId, projects, resultsList, eventSettings, questions, arenaBoard]);
 
-  // Estatísticas Rápidas
-  const totalVotesCount = useMemo(() => {
-    return rankedResults.reduce((acc, p) => acc + (p.totalVotes || 0), 0);
-  }, [rankedResults]);
-
-  const totalTurnedChairsCount = useMemo(() => {
-    return rankedResults.reduce((acc, p) => acc + (p.turnedChairsCount || 0), 0);
-  }, [rankedResults]);
-
-  const topProject = rankedResults.find((p) => p.rank === 1);
+  const {
+    rankedResults,
+    topProject,
+    totalVotesCount,
+    totalTurnedChairsCount,
+    useArenaVoice: effectiveUseArenaVoice,
+    popularVoteWeight: effectivePopularWeight,
+    arenaVoiceWeight: effectiveArenaWeight,
+    chairsCount: effectiveChairsCount,
+  } = standings;
 
   // Manipulador de Publicação no Telão
   const handleTogglePublish = async (newStatus: boolean) => {
@@ -349,13 +246,13 @@ export const AdminResultsPage: React.FC = () => {
             <ArenaLogo variant="textWithSlogan" width={240} />
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-white mt-2">
-            {useArenaVoice
+            {effectiveUseArenaVoice
               ? 'Dashboard Geral de Resultados — Pódio Unificado'
               : 'Dashboard Geral de Resultados — Voto Popular'}
           </h2>
           <p className="text-xs text-gray-400">
-            {useArenaVoice
-              ? `Consolidação oficial combinando Voto Popular (${eventSettings?.popularVoteWeight ?? 60}%) e Arena Voice (${eventSettings?.arenaVoiceWeight ?? 40}%).`
+            {effectiveUseArenaVoice
+              ? `Consolidação oficial combinando Voto Popular (${effectivePopularWeight}%) e Arena Voice (${effectiveArenaWeight}%).`
               : 'Apuração em tempo real com dados agregados do sistema.'}
           </p>
         </div>
@@ -392,7 +289,7 @@ export const AdminResultsPage: React.FC = () => {
       />
 
       {/* Cards de Estatísticas Rápidas do Evento */}
-      {useArenaVoice ? (
+      {effectiveUseArenaVoice ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
           <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
             <span className="text-[11px] font-semibold uppercase text-gray-400">Total de Projetos</span>
@@ -414,7 +311,7 @@ export const AdminResultsPage: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase text-emerald-400">Peso Voto Popular</span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-2xl font-black text-emerald-400 font-mono">
-                {eventSettings?.popularVoteWeight ?? 60}%
+                {effectivePopularWeight}%
               </span>
               <span className="text-[10px] text-gray-400">Público</span>
             </div>
@@ -424,9 +321,9 @@ export const AdminResultsPage: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase text-arena-red">Peso Arena Voice</span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-2xl font-black text-arena-red font-mono">
-                {eventSettings?.arenaVoiceWeight ?? 40}%
+                {effectiveArenaWeight}%
               </span>
-              <span className="text-[10px] text-gray-400">{eventSettings?.chairsCount ?? 0} cadeiras</span>
+              <span className="text-[10px] text-gray-400">{effectiveChairsCount} cadeiras</span>
             </div>
           </div>
 
@@ -487,7 +384,7 @@ export const AdminResultsPage: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase text-gray-400">Peso no Evento</span>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-2xl font-black text-emerald-400 font-mono">
-                {eventSettings?.popularVoteWeight ?? 20}%
+                {effectivePopularWeight}%
               </span>
               <span className="text-xs text-gray-400 font-semibold">Voto Popular</span>
             </div>
@@ -548,7 +445,7 @@ export const AdminResultsPage: React.FC = () => {
                 <ProjectResultCard
                   key={project.projectId}
                   project={project}
-                  popularVoteWeight={eventSettings?.popularVoteWeight ?? 20}
+                  popularVoteWeight={effectivePopularWeight}
                 />
               ))}
             </div>
@@ -557,12 +454,12 @@ export const AdminResultsPage: React.FC = () => {
           {/* Conteúdo da Aba: Gráficos Comparativos */}
           {activeTab === 'charts' && (
             <div className="space-y-6 animate-fade-in">
-              {useArenaVoice && (
+              {effectiveUseArenaVoice && (
                 <ArenaVoiceComparisonChart
                   projects={rankedResults}
-                  popularVoteWeight={eventSettings?.popularVoteWeight ?? 60}
-                  arenaVoiceWeight={eventSettings?.arenaVoiceWeight ?? 40}
-                  chairsCount={eventSettings?.chairsCount ?? 0}
+                  popularVoteWeight={effectivePopularWeight}
+                  arenaVoiceWeight={effectiveArenaWeight}
+                  chairsCount={effectiveChairsCount}
                 />
               )}
               <CriteriaComparisonChart projects={rankedResults} questions={questions} />
@@ -576,10 +473,10 @@ export const AdminResultsPage: React.FC = () => {
               <ResultsTable
                 results={rankedResults}
                 questions={questions}
-                popularVoteWeight={eventSettings?.popularVoteWeight ?? 20}
-                useArenaVoice={useArenaVoice}
-                arenaVoiceWeight={eventSettings?.arenaVoiceWeight ?? 0}
-                chairsCount={eventSettings?.chairsCount ?? 0}
+                popularVoteWeight={effectivePopularWeight}
+                useArenaVoice={effectiveUseArenaVoice}
+                arenaVoiceWeight={effectiveArenaWeight}
+                chairsCount={effectiveChairsCount}
               />
             </div>
           )}
@@ -592,7 +489,7 @@ export const AdminResultsPage: React.FC = () => {
         onClose={() => setIsExportModalOpen(false)}
         results={rankedResults}
         eventName={activeEvent?.name || 'Arena Voice 2026'}
-        popularVoteWeight={eventSettings?.popularVoteWeight ?? 20}
+        popularVoteWeight={effectivePopularWeight}
         questions={questions}
       />
     </div>

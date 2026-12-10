@@ -35,7 +35,13 @@
  * - Preservação estrita de empates reais (ex: dois projetos empatados em 1º recebem "1º Lugar (Empate)", e o seguinte recebe "3º Lugar").
  */
 
-import type { ArenaChairBreakdownItem, ProjectDocument, ResultDocument } from '../types';
+import type {
+  ArenaChairBreakdownItem,
+  ArenaVoiceBoardData,
+  EventSettings,
+  ProjectDocument,
+  ResultDocument,
+} from '../types';
 
 export interface CriterionScoreItem {
   id: string;
@@ -484,6 +490,203 @@ export function rankProjects(items: ProjectScoringResult[]): ProjectScoringResul
   }));
 
   return [...rankedEvaluated, ...formattedUnevaluated];
+}
+
+export interface UnifiedEventStandings {
+  rankedResults: ProjectScoringResult[];
+  firstPlace: ProjectScoringResult | undefined;
+  secondPlace: ProjectScoringResult | undefined;
+  thirdPlace: ProjectScoringResult | undefined;
+  otherPlaces: ProjectScoringResult[];
+  topProject: ProjectScoringResult | undefined;
+  totalVotesCount: number;
+  totalTurnedChairsCount: number;
+  useArenaVoice: boolean;
+  popularVoteWeight: number;
+  arenaVoiceWeight: number;
+  chairsCount: number;
+}
+
+/**
+ * Fonte Única de Verdade (Painel Administrativo + Telão Oficial + Exportação):
+ * Consolida projetos, resultados persistidos, configurações de peso, critérios dinâmicos
+ * e marcações das cadeiras em uma única apuração unificada e determinística.
+ */
+export function computeUnifiedEventStandings(params: {
+  projects: (
+    | ProjectDocument
+    | { id: string; name: string; description?: string; bannerUrl?: string; order?: number; active?: boolean }
+  )[];
+  resultsList: Partial<ResultDocument>[];
+  eventSettings?: Partial<EventSettings> | null;
+  questions?: Array<{ id: string; title: string; position?: number; active?: boolean }>;
+  arenaBoard?: ArenaVoiceBoardData | null;
+  eventId?: string;
+}): UnifiedEventStandings {
+  const { projects, resultsList, eventSettings, questions, arenaBoard, eventId = '' } = params;
+
+  const resultsMap = new Map<string, Partial<ResultDocument>>();
+  resultsList.forEach((r) => {
+    if (r.projectId) {
+      resultsMap.set(r.projectId, r);
+    }
+  });
+
+  // Detecta de forma segura se o evento utiliza Arena Voice sem depender de um único estado assíncrono
+  const hasArenaDataInResults = resultsList.some(
+    (r) =>
+      Number(r.arenaVoiceWeight || 0) > 0 ||
+      Number(r.arenaVoiceTotalWeight || 0) > 0 ||
+      (Array.isArray(r.chairsBreakdown) && r.chairsBreakdown.length > 0)
+  );
+  const useArenaVoice = Boolean(
+    eventSettings?.useArenaVoice || arenaBoard?.useArenaVoice || hasArenaDataInResults
+  );
+
+  const popularVoteWeight = Number(
+    eventSettings?.popularVoteWeight ??
+      arenaBoard?.popularVoteWeight ??
+      resultsList.find((r) => r.popularVoteWeight !== undefined && r.popularVoteWeight !== null)?.popularVoteWeight ??
+      20
+  );
+
+  const arenaVoiceWeight = useArenaVoice
+    ? Number(
+        eventSettings?.arenaVoiceWeight ??
+          arenaBoard?.arenaVoiceWeight ??
+          resultsList.find((r) => Number(r.arenaVoiceWeight || 0) > 0)?.arenaVoiceWeight ??
+          0
+      )
+    : 0;
+
+  const chairsCount = useArenaVoice
+    ? Number(
+        eventSettings?.chairsCount ||
+          arenaBoard?.chairsCount ||
+          resultsList.find((r) => Array.isArray(r.chairsBreakdown) && r.chairsBreakdown.length > 0)?.chairsBreakdown
+            ?.length ||
+          0
+      )
+    : 0;
+
+  // Quando o board administrativo das cadeiras estiver disponível, sincroniza eventuais projetos sem breakdown atualizado
+  if (useArenaVoice && arenaBoard && arenaBoard.projects.length > 0) {
+    const totalChairWeight =
+      arenaBoard.totalChairWeight > 0
+        ? arenaBoard.totalChairWeight
+        : arenaBoard.chairs.reduce((acc, c) => acc + Number(c.weight || 0), 0);
+
+    arenaBoard.projects.forEach((bp) => {
+      const existing = resultsMap.get(bp.projectId);
+      const breakdownFromBoard: ArenaChairBreakdownItem[] = bp.chairStates.map((c) => ({
+        chair_number: c.chairNumber,
+        label: c.label,
+        weight: c.weight,
+        turned: c.turned,
+      }));
+
+      const turnedCount = bp.chairStates.filter((c) => c.turned).length;
+      const turnedWeight = bp.chairStates
+        .filter((c) => c.turned)
+        .reduce((acc, c) => acc + Number(c.weight || 0), 0);
+      const arenaPct = totalChairWeight > 0 ? (turnedWeight / totalChairWeight) * 100 : 0;
+      const arenaPts = totalChairWeight > 0 ? (turnedWeight / totalChairWeight) * arenaVoiceWeight : 0;
+      const boardHasRecord = Boolean(bp.hasChairRecord || turnedCount > 0);
+
+      if (!existing) {
+        resultsMap.set(bp.projectId, {
+          id: eventId ? `${eventId}_${bp.projectId}` : bp.projectId,
+          eventId,
+          projectId: bp.projectId,
+          totalVotes: 0,
+          sumInnovation: 0,
+          sumImpact: 0,
+          sumDevelopment: 0,
+          averageInnovation: null,
+          averageImpact: null,
+          averageDevelopment: null,
+          averageGeneral: null,
+          percentage: null,
+          popularPoints: null,
+          popularVoteWeight,
+          questionsMetrics: [],
+          arenaVoiceTurnedCount: turnedCount,
+          arenaVoiceTurnedWeight: turnedWeight,
+          arenaVoiceTotalWeight: totalChairWeight,
+          arenaVoicePercentage: arenaPct,
+          arenaVoicePoints: arenaPts,
+          arenaVoiceWeight,
+          finalScore: boardHasRecord ? arenaPts : null,
+          chairsBreakdown: breakdownFromBoard,
+          hasChairRecord: boardHasRecord,
+          updatedAt: { seconds: Math.floor(Date.now() / 1000), nanoseconds: 0 } as any,
+        });
+      } else {
+        const existingTurned = existing.arenaVoiceTurnedCount ?? 0;
+        const needsBoardSync =
+          !existing.chairsBreakdown ||
+          existing.chairsBreakdown.length === 0 ||
+          existingTurned !== turnedCount ||
+          (boardHasRecord && !existing.hasChairRecord);
+
+        if (needsBoardSync) {
+          const popPts = (existing.totalVotes ?? 0) > 0 ? (existing.popularPoints ?? 0) : 0;
+          const effectiveHasAny = (existing.totalVotes ?? 0) > 0 || boardHasRecord;
+          resultsMap.set(bp.projectId, {
+            ...existing,
+            arenaVoiceTurnedCount: turnedCount,
+            arenaVoiceTurnedWeight: turnedWeight,
+            arenaVoiceTotalWeight: totalChairWeight,
+            arenaVoicePercentage: arenaPct,
+            arenaVoicePoints: arenaPts,
+            arenaVoiceWeight,
+            chairsBreakdown: breakdownFromBoard,
+            hasChairRecord: Boolean(existing.hasChairRecord || boardHasRecord),
+            finalScore: effectiveHasAny ? popPts + arenaPts : null,
+          });
+        }
+      }
+    });
+  }
+
+  const rankedResults = buildRankedResults(
+    projects,
+    resultsMap,
+    popularVoteWeight,
+    questions,
+    useArenaVoice
+      ? {
+          useArenaVoice: true,
+          arenaVoiceWeight,
+          chairsCount,
+        }
+      : undefined
+  );
+
+  const firstPlace = rankedResults.find((p) => p.rank === 1 && p.hasEvaluations);
+  const secondPlace = rankedResults.find((p) => p.rank === 2 && p.hasEvaluations);
+  const thirdPlace = rankedResults.find((p) => p.rank === 3 && p.hasEvaluations);
+  const otherPlaces = rankedResults.filter(
+    (p) => p !== firstPlace && p !== secondPlace && p !== thirdPlace
+  );
+
+  const totalVotesCount = rankedResults.reduce((acc, p) => acc + (p.totalVotes || 0), 0);
+  const totalTurnedChairsCount = rankedResults.reduce((acc, p) => acc + (p.turnedChairsCount || 0), 0);
+
+  return {
+    rankedResults,
+    firstPlace,
+    secondPlace,
+    thirdPlace,
+    otherPlaces,
+    topProject: firstPlace,
+    totalVotesCount,
+    totalTurnedChairsCount,
+    useArenaVoice,
+    popularVoteWeight,
+    arenaVoiceWeight,
+    chairsCount,
+  };
 }
 
 /**

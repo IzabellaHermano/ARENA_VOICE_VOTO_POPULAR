@@ -62,13 +62,13 @@ export class SettingsService {
           { p_event_id: eventId }
         );
 
-        if (!rpcError && rpcData) {
+        if (!rpcError && rpcData && 'use_arena_voice' in (rpcData as any)) {
           const mapped = mapSettingsRow(rpcData as EventSettingsRow);
           this.saveLocalBackup(eventId, mapped);
           return mapped;
         }
 
-        // 2. Se a RPC não existir ainda, tenta consulta direta na tabela event_settings
+        // 2. Se a RPC não existir ou não trouxer os campos Arena Voice, consulta diretamente event_settings
         const { data: tableData, error: tableError } = await supabase
           .from('event_settings')
           .select('*')
@@ -77,6 +77,12 @@ export class SettingsService {
 
         if (!tableError && tableData) {
           const mapped = mapSettingsRow(tableData as EventSettingsRow);
+          this.saveLocalBackup(eventId, mapped);
+          return mapped;
+        }
+
+        if (!rpcError && rpcData) {
+          const mapped = mapSettingsRow(rpcData as EventSettingsRow);
           this.saveLocalBackup(eventId, mapped);
           return mapped;
         }

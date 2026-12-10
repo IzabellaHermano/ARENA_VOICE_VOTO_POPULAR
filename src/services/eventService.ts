@@ -926,6 +926,17 @@ export const EventService = {
         .maybeSingle();
 
       if (latestActive) return mapEventRow(latestActive);
+
+      // 3. Fallback: Busca o evento mais recente com resultados publicados no telão
+      const { data: latestPublished } = await supabase
+        .from('events')
+        .select('*')
+        .eq('results_published', true)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestPublished) return mapEventRow(latestPublished);
     } catch (err) {
       logTechnicalError(err, { operation: 'Consultar Evento Ativo' });
     }
@@ -1545,6 +1556,11 @@ export const EventService = {
    */
   async toggleResultsPublished(eventId: string, published: boolean): Promise<void> {
     if (isSupabaseConfigured) {
+      // Antes de publicar os resultados no telão, garante reconciliação completa (Voto Popular + Arena Voice) em public.results
+      if (published) {
+        await this.reconcileResults(eventId).catch(() => {});
+      }
+
       const { error } = await supabase
         .from('events')
         .update({ results_published: published, updated_at: new Date().toISOString() })
@@ -1712,6 +1728,47 @@ export const EventService = {
       vote_id: voteDocId,
       message: 'Voto registrado com sucesso (modo local).',
     };
+  },
+
+  /**
+   * Consulta segura do Pódio Oficial Público (somente eventos publicados ou preview autorizado)
+   */
+  async getPublicPodium(eventId: string): Promise<{
+    published: boolean;
+    popularVoteWeight: number;
+    useArenaVoice: boolean;
+    arenaVoiceWeight: number;
+    chairsCount: number;
+    results: ResultDocument[];
+  } | null> {
+    if (!isSupabaseConfigured || !eventId) return null;
+    try {
+      const { data, error } = await supabase.rpc('get_public_podium', {
+        p_event_id: eventId,
+      });
+      if (error || !data) return null;
+      const raw = data as any;
+      if (!raw.published) {
+        return {
+          published: false,
+          popularVoteWeight: Number(raw.popular_vote_weight ?? 20),
+          useArenaVoice: Boolean(raw.use_arena_voice),
+          arenaVoiceWeight: Number(raw.arena_voice_weight ?? 0),
+          chairsCount: Number(raw.chairs_count ?? 0),
+          results: [],
+        };
+      }
+      return {
+        published: true,
+        popularVoteWeight: Number(raw.popular_vote_weight ?? 20),
+        useArenaVoice: Boolean(raw.use_arena_voice),
+        arenaVoiceWeight: Number(raw.arena_voice_weight ?? 0),
+        chairsCount: Number(raw.chairs_count ?? 0),
+        results: Array.isArray(raw.results) ? raw.results.map(mapResultRow) : [],
+      };
+    } catch {
+      return null;
+    }
   },
 
   /**

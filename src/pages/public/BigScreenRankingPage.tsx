@@ -6,7 +6,7 @@ import { ProjectDocument, ResultDocument, EventDocument, EventSettings } from '@
 import { SettingsService } from '@/services/settingsService';
 import { QuestionService } from '@/services/questionService';
 import { EventQuestion } from '@/types/supabase';
-import { buildRankedResults } from '@/utils/scoring';
+import { computeUnifiedEventStandings } from '@/utils/scoring';
 import {
   Trophy,
   Award,
@@ -31,6 +31,13 @@ export const BigScreenRankingPage: React.FC = () => {
   const [eventSettings, setEventSettings] = useState<EventSettings | null>(null);
   const [questions, setQuestions] = useState<EventQuestion[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [podiumOverride, setPodiumOverride] = useState<{
+    useArenaVoice: boolean;
+    popularVoteWeight: number;
+    arenaVoiceWeight: number;
+    chairsCount: number;
+    results: ResultDocument[];
+  } | null>(null);
 
   // 1. Escuta o evento em tempo real (verifica resultsPublished)
   useEffect(() => {
@@ -78,36 +85,59 @@ export const BigScreenRankingPage: React.FC = () => {
     return () => unsub();
   }, [targetEventId]);
 
-  // 6. Calcula o ranking com precisão matemática completa e suporte a empates
-  const useArenaVoice = Boolean(eventSettings?.useArenaVoice);
-
-  const rankedResults = useMemo(() => {
-    const resultsMap = new Map<string, ResultDocument>();
-    resultsList.forEach((r) => {
-      resultsMap.set(r.projectId, r);
+  // 5.1 Sincroniza com o Pódio Oficial publicado quando disponível
+  useEffect(() => {
+    if (!targetEventId || !(activeEvent?.resultsPublished || isPreview)) {
+      setPodiumOverride(null);
+      return;
+    }
+    let isSubscribed = true;
+    EventService.getPublicPodium(targetEventId).then((podium) => {
+      if (isSubscribed && podium && podium.published && podium.results.length > 0) {
+        setPodiumOverride({
+          useArenaVoice: podium.useArenaVoice,
+          popularVoteWeight: podium.popularVoteWeight,
+          arenaVoiceWeight: podium.arenaVoiceWeight,
+          chairsCount: podium.chairsCount,
+          results: podium.results,
+        });
+      }
     });
-    return buildRankedResults(
+    return () => {
+      isSubscribed = false;
+    };
+  }, [targetEventId, activeEvent?.resultsPublished, isPreview, resultsList.length]);
+
+  // 6. Fonte Única de Verdade: calcula o ranking combinado (Voto Popular + Arena Voice)
+  const effectiveSettingsForPodium: Partial<EventSettings> | null = useMemo(() => {
+    if (!podiumOverride) return eventSettings;
+    return {
+      ...(eventSettings || { eventId: targetEventId, defaultRoundDuration: 60, showRealtimeScreen: true }),
+      useArenaVoice: eventSettings?.useArenaVoice || podiumOverride.useArenaVoice,
+      popularVoteWeight: eventSettings?.popularVoteWeight ?? podiumOverride.popularVoteWeight,
+      arenaVoiceWeight: eventSettings?.arenaVoiceWeight || podiumOverride.arenaVoiceWeight,
+      chairsCount: eventSettings?.chairsCount || podiumOverride.chairsCount,
+    };
+  }, [eventSettings, podiumOverride, targetEventId]);
+
+  const effectiveResultsForPodium = useMemo(() => {
+    if (podiumOverride && podiumOverride.results.length > 0) {
+      return podiumOverride.results;
+    }
+    return resultsList;
+  }, [podiumOverride, resultsList]);
+
+  const standings = useMemo(() => {
+    return computeUnifiedEventStandings({
       projects,
-      resultsMap,
-      eventSettings?.popularVoteWeight ?? 20,
+      resultsList: effectiveResultsForPodium,
+      eventSettings: effectiveSettingsForPodium,
       questions,
-      useArenaVoice
-        ? {
-            useArenaVoice: true,
-            arenaVoiceWeight: eventSettings?.arenaVoiceWeight ?? 0,
-            chairsCount: eventSettings?.chairsCount ?? 0,
-          }
-        : undefined
-    );
-  }, [
-    projects,
-    resultsList,
-    eventSettings?.popularVoteWeight,
-    eventSettings?.arenaVoiceWeight,
-    eventSettings?.chairsCount,
-    useArenaVoice,
-    questions,
-  ]);
+      eventId: targetEventId,
+    });
+  }, [projects, effectiveResultsForPodium, effectiveSettingsForPodium, questions, targetEventId]);
+
+  const { rankedResults, useArenaVoice, firstPlace, secondPlace, thirdPlace, otherPlaces } = standings;
 
   // Controle de Tela Cheia
   const toggleFullscreen = () => {
@@ -120,13 +150,7 @@ export const BigScreenRankingPage: React.FC = () => {
 
   const isPublished = (activeEvent?.resultsPublished ?? false) || isPreview;
 
-  // Separa Top 3 e demais colocações
-  const firstPlace = rankedResults.find((p) => p.rank === 1 && p.hasEvaluations);
-  const secondPlace = rankedResults.find((p) => p.rank === 2 && p.hasEvaluations);
-  const thirdPlace = rankedResults.find((p) => p.rank === 3 && p.hasEvaluations);
-  const otherPlaces = rankedResults.filter(
-    (p) => p !== firstPlace && p !== secondPlace && p !== thirdPlace
-  );
+  // Top 3 e demais colocações vindos da Fonte Única de Verdade (standings)
 
   // TELA 1: Se a divulgação ainda NÃO foi autorizada
   if (!isPublished) {
