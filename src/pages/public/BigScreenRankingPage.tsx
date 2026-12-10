@@ -125,7 +125,7 @@ export const BigScreenRankingPage: React.FC = () => {
   const secondPlace = rankedResults.find((p) => p.rank === 2 && p.hasEvaluations);
   const thirdPlace = rankedResults.find((p) => p.rank === 3 && p.hasEvaluations);
   const otherPlaces = rankedResults.filter(
-    (p) => (p.rank === null || p.rank > 3) && p !== firstPlace && p !== secondPlace && p !== thirdPlace
+    (p) => p !== firstPlace && p !== secondPlace && p !== thirdPlace
   );
 
   // TELA 1: Se a divulgação ainda NÃO foi autorizada

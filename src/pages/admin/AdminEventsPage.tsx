@@ -78,6 +78,7 @@ export const AdminEventsPage: React.FC = () => {
   const [editResultsPublished, setEditResultsPublished] = useState<boolean>(false);
   const [editControlledOverride, setEditControlledOverride] = useState<boolean>(false);
   const [editAuditReason, setEditAuditReason] = useState<string>('');
+  const [editInitialPopularWeight, setEditInitialPopularWeight] = useState<number>(20);
   const [initialArenaSnapshot, setInitialArenaSnapshot] = useState<string>('');
   const [modalFormError, setModalFormError] = useState<string | null>(null);
 
@@ -170,6 +171,8 @@ export const AdminEventsPage: React.FC = () => {
     setEditResultsPublished(Boolean(ev.resultsPublished));
     setEditControlledOverride(false);
     setEditAuditReason('');
+    setEditInitialPopularWeight(20);
+    setInitialArenaSnapshot(JSON.stringify({ useArenaVoice: false }));
     setModalFormError(null);
     setErrorMessage(null);
     setIsModalOpen(true);
@@ -177,6 +180,7 @@ export const AdminEventsPage: React.FC = () => {
     if (ev.id) {
       try {
         const cfg = await ArenaVoiceService.getConfig(ev.id);
+        setEditInitialPopularWeight(cfg.popularVoteWeight > 0 ? cfg.popularVoteWeight : 20);
         setFormUseArenaVoice(cfg.useArenaVoice);
         const popStr = String(cfg.useArenaVoice ? cfg.popularVoteWeight : 60);
         const arenaStr = String(cfg.useArenaVoice ? cfg.arenaVoiceWeight : 40);
@@ -194,13 +198,15 @@ export const AdminEventsPage: React.FC = () => {
         setEditArenaLocked(cfg.isLocked);
         setEditResultsPublished(cfg.resultsPublished);
         setInitialArenaSnapshot(
-          JSON.stringify({
-            useArenaVoice: cfg.useArenaVoice,
-            pop: cfg.useArenaVoice ? popStr : String(cfg.popularVoteWeight),
-            arena: arenaStr,
-            cnt,
-            weights: weights.slice(0, cnt),
-          })
+          cfg.useArenaVoice
+            ? JSON.stringify({
+                useArenaVoice: true,
+                pop: popStr,
+                arena: arenaStr,
+                cnt,
+                weights: weights.slice(0, cnt),
+              })
+            : JSON.stringify({ useArenaVoice: false })
         );
       } catch {
         // Silencioso se ainda não configurado
@@ -334,13 +340,15 @@ export const AdminEventsPage: React.FC = () => {
       return;
     }
 
-    const currentSnapshot = JSON.stringify({
-      useArenaVoice: formUseArenaVoice,
-      pop: formUseArenaVoice ? formPopularWeight : '',
-      arena: formArenaWeight,
-      cnt: formChairsCount,
-      weights: formChairWeights.slice(0, formChairsCount),
-    });
+    const currentSnapshot = formUseArenaVoice
+      ? JSON.stringify({
+          useArenaVoice: true,
+          pop: formPopularWeight,
+          arena: formArenaWeight,
+          cnt: formChairsCount,
+          weights: formChairWeights.slice(0, formChairsCount),
+        })
+      : JSON.stringify({ useArenaVoice: false });
     const hasArenaChanges = Boolean(editingEvent?.id && initialArenaSnapshot && currentSnapshot !== initialArenaSnapshot);
 
     if (editingEvent?.id && editArenaLocked && hasArenaChanges) {
@@ -371,11 +379,11 @@ export const AdminEventsPage: React.FC = () => {
           status: formStatus,
         });
 
-        if (hasArenaChanges || formUseArenaVoice) {
+        if (hasArenaChanges) {
           await ArenaVoiceService.configureEvent({
             eventId: editingEvent.id,
             useArenaVoice: formUseArenaVoice,
-            popularVoteWeight: formUseArenaVoice ? Number(formPopularWeight) : 20,
+            popularVoteWeight: formUseArenaVoice ? Number(formPopularWeight) : editInitialPopularWeight,
             arenaVoiceWeight: formUseArenaVoice ? Number(formArenaWeight) : 0,
             chairs: formUseArenaVoice
               ? formChairWeights.slice(0, formChairsCount).map((w, idx) => ({

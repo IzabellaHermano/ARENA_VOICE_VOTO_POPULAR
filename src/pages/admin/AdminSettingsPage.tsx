@@ -107,13 +107,15 @@ export const AdminSettingsPage: React.FC = () => {
           setControlledOverride(false);
           setAuditReason('');
           setInitialArenaSnapshot(
-            JSON.stringify({
-              useArenaVoice: arenaCfg.useArenaVoice,
-              pop: arenaCfg.useArenaVoice ? popStr : String(settings.popularVoteWeight),
-              arena: arenaStr,
-              cnt,
-              weights: weights.slice(0, cnt),
-            })
+            arenaCfg.useArenaVoice
+              ? JSON.stringify({
+                  useArenaVoice: true,
+                  pop: popStr,
+                  arena: arenaStr,
+                  cnt,
+                  weights: weights.slice(0, cnt),
+                })
+              : JSON.stringify({ useArenaVoice: false })
           );
         }
 
@@ -205,16 +207,20 @@ export const AdminSettingsPage: React.FC = () => {
       );
       await Promise.all(updatePromises);
 
-      const currentArenaSnapshot = JSON.stringify({
-        useArenaVoice,
-        pop: useArenaVoice ? arenaPopularWeightStr : String(popularWeight),
-        arena: arenaWeightStr,
-        cnt: chairsCount,
-        weights: chairWeights.slice(0, chairsCount),
-      });
-      const arenaChanged = Boolean(initialArenaSnapshot && currentArenaSnapshot !== initialArenaSnapshot);
+      const currentArenaSnapshot = useArenaVoice
+        ? JSON.stringify({
+            useArenaVoice: true,
+            pop: arenaPopularWeightStr,
+            arena: arenaWeightStr,
+            cnt: chairsCount,
+            weights: chairWeights.slice(0, chairsCount),
+          })
+        : JSON.stringify({ useArenaVoice: false });
+      const arenaChanged = initialArenaSnapshot
+        ? currentArenaSnapshot !== initialArenaSnapshot
+        : useArenaVoice;
 
-      if (useArenaVoice || arenaChanged) {
+      if (arenaChanged) {
         const validationErr = validateArenaVoiceFormValues({
           useArenaVoice,
           popularVoteWeight: arenaPopularWeightStr,
@@ -227,7 +233,7 @@ export const AdminSettingsPage: React.FC = () => {
           setIsSaving(false);
           return;
         }
-        if (isArenaLocked && arenaChanged) {
+        if (isArenaLocked) {
           if (!controlledOverride) {
             setErrorMessage(
               'Existem votos ou marcações de cadeiras neste evento. Habilite a Operação Administrativa Controlada para alterar os pesos ou cadeiras.'
@@ -244,7 +250,7 @@ export const AdminSettingsPage: React.FC = () => {
       }
 
       // 4.3 Atualiza configuração do Arena Voice antes de atualizar settings gerais (mantendo soma = 100%)
-      if (useArenaVoice || arenaChanged) {
+      if (arenaChanged) {
         await ArenaVoiceService.configureEvent({
           eventId: activeEventId,
           useArenaVoice,
