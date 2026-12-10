@@ -16,6 +16,7 @@ import {
   ArrowLeftRight,
   HelpCircle,
   Lock,
+  Armchair,
 } from 'lucide-react';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
@@ -28,7 +29,7 @@ export interface AdminSidebarProps {
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { adminUser, role, isSuperadmin, isAdmin, logout } = useAdminAuth();
-  const { currentEventId, currentEvent, clearSelectedEvent, isEventAdmin, userEventRole } = useAdminEvent();
+  const { currentEventId, currentEvent, useArenaVoice, clearSelectedEvent, isEventAdmin, userEventRole } = useAdminEvent();
 
   const handleLogout = async () => {
     await logout();
@@ -52,6 +53,16 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, onClose }) =
       requiresAdmin: true,
     },
     { name: 'Votação', path: '/admin/votacao', icon: Radio, requiresEvent: true },
+    ...(useArenaVoice
+      ? [
+          {
+            name: 'Arena Voice',
+            path: '/admin/arena-voice',
+            icon: Armchair,
+            requiresEvent: true,
+          },
+        ]
+      : []),
     { name: 'Resultados', path: '/admin/resultados', icon: BarChart3, requiresEvent: true },
     {
       name: isSuperadmin ? 'Administradores' : 'Usuários',

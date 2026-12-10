@@ -6,10 +6,23 @@ interface ResultsTableProps {
   results: ProjectScoringResult[];
   questions?: Array<{ id: string; title: string; position?: number }>;
   popularVoteWeight?: number;
+  useArenaVoice?: boolean;
+  arenaVoiceWeight?: number;
+  chairsCount?: number;
 }
 
-export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions, popularVoteWeight }) => {
+export const ResultsTable: React.FC<ResultsTableProps> = ({
+  results,
+  questions,
+  popularVoteWeight,
+  useArenaVoice: useArenaProp,
+  arenaVoiceWeight: arenaWeightProp,
+  chairsCount: chairsCountProp,
+}) => {
   const effectiveWeight = popularVoteWeight ?? results[0]?.popularVoteWeight ?? 20;
+  const useArenaVoice = useArenaProp ?? Boolean(results[0]?.useArenaVoice);
+  const effectiveArenaWeight = arenaWeightProp ?? results[0]?.arenaVoiceWeight ?? 0;
+  const effectiveChairsCount = chairsCountProp ?? results[0]?.chairsCount ?? 0;
 
   // Extrai dinamicamente as colunas de critérios presentes no evento
   const criteriaColumns = useMemo(() => {
@@ -34,7 +47,9 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions, 
             Tabela Detalhada de Indicadores e Pontuação
           </h3>
           <p className="text-xs text-gray-400">
-            Cálculo oficial de {effectiveWeight}% da nota do evento com uma casa decimal e auditoria completa.
+            {useArenaVoice
+              ? `Apuração unificada: Voto Popular (${effectiveWeight}%) + Arena Voice (${effectiveArenaWeight}%) totalizando até 100 pontos.`
+              : `Cálculo oficial de ${effectiveWeight}% da nota do evento com uma casa decimal e auditoria completa.`}
           </p>
         </div>
       </div>
@@ -51,9 +66,29 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions, 
                   {col}
                 </th>
               ))}
-              <th className="py-3 px-3 text-center font-bold text-white bg-white/5">Média Geral</th>
-              <th className="py-3 px-3 text-center">% dos {effectiveWeight}%</th>
-              <th className="py-3 px-4 text-center font-bold text-arena-gold bg-arena-gold/10">Pontos ({effectiveWeight} pts)</th>
+              <th className="py-3 px-3 text-center font-bold text-white bg-white/5">Média Geral Voto Pop.</th>
+              {useArenaVoice ? (
+                <>
+                  <th className="py-3 px-3 text-center">Peso Voto Pop.</th>
+                  <th className="py-3 px-3 text-center text-emerald-400 bg-emerald-500/5">
+                    Pontos Voto Pop.
+                  </th>
+                  <th className="py-3 px-3 text-center">Cadeiras Viradas</th>
+                  <th className="py-3 px-3 text-center text-arena-red bg-arena-red/5">
+                    Pontos Arena Voice ({effectiveArenaWeight}%)
+                  </th>
+                  <th className="py-3 px-4 text-center font-bold text-arena-gold bg-arena-gold/10">
+                    Nota Final (100 pts)
+                  </th>
+                </>
+              ) : (
+                <>
+                  <th className="py-3 px-3 text-center">% dos {effectiveWeight}%</th>
+                  <th className="py-3 px-4 text-center font-bold text-arena-gold bg-arena-gold/10">
+                    Pontos ({effectiveWeight} pts)
+                  </th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody className="divide-y divide-arena-border/50 text-gray-200">
@@ -113,7 +148,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions, 
                     const found = row.criteriaScores?.find((c) => c.title === col);
                     return (
                       <td key={col} className="py-3.5 px-3 text-center font-mono">
-                        {row.hasEvaluations && found ? found.formatted : 'Sem avaliações'}
+                        {row.hasPopularEvaluations && found ? found.formatted : 'Sem avaliações'}
                       </td>
                     );
                   })}
@@ -122,13 +157,37 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ results, questions, 
                     {row.formattedGeneral}
                   </td>
 
-                  <td className="py-3.5 px-3 text-center font-mono text-gray-300">
-                    {row.formattedPercentage}
-                  </td>
+                  {useArenaVoice ? (
+                    <>
+                      <td className="py-3.5 px-3 text-center font-mono text-gray-300">
+                        {effectiveWeight}%
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono font-bold text-emerald-400 bg-emerald-500/5">
+                        {row.formattedPopularContribution}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono text-white">
+                        {row.hasEvaluations
+                          ? `${row.turnedChairsCount}/${row.chairsCount || effectiveChairsCount}`
+                          : 'Sem avaliações'}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono font-bold text-arena-red bg-arena-red/5">
+                        {row.formattedArenaVoicePoints}
+                      </td>
+                      <td className="py-3.5 px-4 text-center font-mono font-black text-arena-gold bg-arena-gold/10 text-sm">
+                        {row.formattedFinalScore}
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="py-3.5 px-3 text-center font-mono text-gray-300">
+                        {row.formattedPercentage}
+                      </td>
 
-                  <td className="py-3.5 px-4 text-center font-mono font-black text-arena-gold bg-arena-gold/10">
-                    {row.formattedPoints}
-                  </td>
+                      <td className="py-3.5 px-4 text-center font-mono font-black text-arena-gold bg-arena-gold/10">
+                        {row.formattedPoints}
+                      </td>
+                    </>
+                  )}
                 </tr>
               );
             })}

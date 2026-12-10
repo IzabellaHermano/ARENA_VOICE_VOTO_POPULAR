@@ -59,24 +59,55 @@ export function buildCSVString(
 ): string {
   const bom = '\uFEFF';
   const effectiveWeight = popularVoteWeight ?? results[0]?.popularVoteWeight ?? 20;
+  const useArenaVoice = Boolean(results[0]?.useArenaVoice);
+  const arenaWeight = results[0]?.arenaVoiceWeight ?? 0;
+  const chairsCount = results[0]?.chairsCount ?? 0;
   const criteriaColumns = getCriteriaColumns(results, questions);
 
-  const headers = [
-    'Posição',
-    'Projeto',
-    'Total de Votos',
-    ...criteriaColumns.map((col) => `Média ${col}`),
-    'Média Geral',
-    '% do Voto Popular',
-    `Pontos Voto Popular (máx ${effectiveWeight})`,
-  ];
+  const headers = useArenaVoice
+    ? [
+        'Posição',
+        'Projeto',
+        'Total de Votos',
+        ...criteriaColumns.map((col) => `Média ${col}`),
+        'Média Geral Voto Popular',
+        'Peso Voto Popular (%)',
+        'Pontos Voto Popular',
+        `Cadeiras Viradas (de ${chairsCount})`,
+        `Pontos Arena Voice (${arenaWeight}%)`,
+        'Nota Final (100 pts)',
+      ]
+    : [
+        'Posição',
+        'Projeto',
+        'Total de Votos',
+        ...criteriaColumns.map((col) => `Média ${col}`),
+        'Média Geral',
+        '% do Voto Popular',
+        `Pontos Voto Popular (máx ${effectiveWeight})`,
+      ];
 
   const rows = results.map((r) => {
     const posicao = r.rank !== null ? `${r.rank}º Lugar${r.tie ? ' (Empate)' : ''}` : 'Sem classificação';
     const criteriaScoresCols = criteriaColumns.map((col) => {
       const found = r.criteriaScores?.find((c) => c.title === col);
-      return `"${r.hasEvaluations && found ? found.formatted : 'Sem avaliações'}"`;
+      return `"${r.hasPopularEvaluations && found ? found.formatted : 'Sem avaliações'}"`;
     });
+
+    if (useArenaVoice) {
+      return [
+        `"${posicao}"`,
+        `"${r.name.replace(/"/g, '""')}"`,
+        r.totalVotes,
+        ...criteriaScoresCols,
+        `"${r.formattedGeneral}"`,
+        `"${effectiveWeight}%"`,
+        `"${r.formattedPopularContribution}"`,
+        `"${r.hasEvaluations ? `${r.turnedChairsCount}/${r.chairsCount || chairsCount}` : 'Sem avaliações'}"`,
+        `"${r.formattedArenaVoicePoints}"`,
+        `"${r.formattedFinalScore}"`,
+      ].join(';');
+    }
 
     return [
       `"${posicao}"`,
@@ -90,10 +121,12 @@ export function buildCSVString(
   });
 
   const metadata = [
-    `"ARENA VOICE — VOTO POPULAR — RELATÓRIO OFICIAL"`,
+    `"ARENA VOICE — RESULTADOS OFICIAIS"`,
     `"Evento: ${eventName}"`,
     `"Data de Emissão: ${new Date().toLocaleString('pt-BR')}"`,
-    `"Regra: Voto Popular equivale a ${effectiveWeight}% da nota final (máximo ${effectiveWeight} pontos)"`,
+    useArenaVoice
+      ? `"Regra: Voto Popular (${effectiveWeight}%) + Arena Voice (${arenaWeight}%) = 100 pontos"`
+      : `"Regra: Voto Popular equivale a ${effectiveWeight}% da nota final (máximo ${effectiveWeight} pontos)"`,
     '',
   ].join('\r\n');
 
@@ -132,8 +165,11 @@ export function buildExcelString(
       .replace(/'/g, '&apos;');
 
   const effectiveWeight = popularVoteWeight ?? results[0]?.popularVoteWeight ?? 20;
+  const useArenaVoice = Boolean(results[0]?.useArenaVoice);
+  const arenaWeight = results[0]?.arenaVoiceWeight ?? 0;
+  const chairsCount = results[0]?.chairsCount ?? 0;
   const criteriaColumns = getCriteriaColumns(results, questions);
-  const totalColumnCount = 3 + criteriaColumns.length + 3;
+  const totalColumnCount = useArenaVoice ? 3 + criteriaColumns.length + 6 : 3 + criteriaColumns.length + 3;
 
   const rowsXml = results
     .map((r) => {
@@ -141,10 +177,26 @@ export function buildExcelString(
       const criteriaCells = criteriaColumns
         .map((col) => {
           const found = r.criteriaScores?.find((c) => c.title === col);
-          const hasScore = r.hasEvaluations && found && found.average !== null;
+          const hasScore = r.hasPopularEvaluations && found && found.average !== null;
           return `<Cell ss:StyleID="Decimal"><Data ss:Type="${hasScore ? 'Number' : 'String'}">${hasScore ? found.average!.toFixed(2) : 'Sem avaliações'}</Data></Cell>`;
         })
         .join('');
+
+      if (useArenaVoice) {
+        return `
+      <Row>
+        <Cell ss:StyleID="CenterText"><Data ss:Type="String">${posicao}</Data></Cell>
+        <Cell ss:StyleID="BoldText"><Data ss:Type="String">${sanitize(r.name)}</Data></Cell>
+        <Cell ss:StyleID="Number"><Data ss:Type="Number">${r.totalVotes}</Data></Cell>
+        ${criteriaCells}
+        <Cell ss:StyleID="GeneralAverage"><Data ss:Type="${r.hasPopularEvaluations ? 'Number' : 'String'}">${r.hasPopularEvaluations ? r.rawGeneral?.toFixed(2) : 'Sem avaliações'}</Data></Cell>
+        <Cell ss:StyleID="CenterText"><Data ss:Type="String">${effectiveWeight}%</Data></Cell>
+        <Cell ss:StyleID="Decimal"><Data ss:Type="${r.hasEvaluations ? 'Number' : 'String'}">${r.hasEvaluations ? (r.rawPoints ?? 0).toFixed(2) : 'Sem avaliações'}</Data></Cell>
+        <Cell ss:StyleID="CenterText"><Data ss:Type="String">${r.hasEvaluations ? `${r.turnedChairsCount}/${r.chairsCount || chairsCount}` : 'Sem avaliações'}</Data></Cell>
+        <Cell ss:StyleID="Decimal"><Data ss:Type="${r.hasEvaluations ? 'Number' : 'String'}">${r.hasEvaluations ? r.rawArenaVoicePoints.toFixed(2) : 'Sem avaliações'}</Data></Cell>
+        <Cell ss:StyleID="PointsFinal"><Data ss:Type="${r.hasEvaluations ? 'Number' : 'String'}">${r.hasEvaluations ? r.rawFinalScore?.toFixed(2) : 'Sem avaliações'}</Data></Cell>
+      </Row>`;
+      }
 
       return `
       <Row>
@@ -228,13 +280,12 @@ export function buildExcelString(
    <Column ss:Width="90"/>
    ${criteriaColumns.map(() => '<Column ss:Width="110"/>').join('')}
    <Column ss:Width="100"/>
-   <Column ss:Width="100"/>
-   <Column ss:Width="140"/>
+   ${useArenaVoice ? '<Column ss:Width="90"/><Column ss:Width="110"/><Column ss:Width="100"/><Column ss:Width="110"/><Column ss:Width="130"/>' : '<Column ss:Width="100"/><Column ss:Width="140"/>'}
    <Row ss:Height="26">
-    <Cell ss:MergeAcross="${totalColumnCount - 1}" ss:StyleID="Title"><Data ss:Type="String">ARENA VOICE — VOTO POPULAR • RESULTADOS OFICIAIS</Data></Cell>
+    <Cell ss:MergeAcross="${totalColumnCount - 1}" ss:StyleID="Title"><Data ss:Type="String">ARENA VOICE • RESULTADOS OFICIAIS</Data></Cell>
    </Row>
    <Row ss:Height="18">
-    <Cell ss:MergeAcross="${totalColumnCount - 1}" ss:StyleID="Subtitle"><Data ss:Type="String">Evento: ${sanitize(eventName)} | Emissão: ${new Date().toLocaleString('pt-BR')} | Voto Popular: ${effectiveWeight}% da nota (máximo de ${effectiveWeight} pontos)</Data></Cell>
+    <Cell ss:MergeAcross="${totalColumnCount - 1}" ss:StyleID="Subtitle"><Data ss:Type="String">Evento: ${sanitize(eventName)} | Emissão: ${new Date().toLocaleString('pt-BR')} | ${useArenaVoice ? `Voto Popular (${effectiveWeight}%) + Arena Voice (${arenaWeight}%) = 100 pts` : `Voto Popular: ${effectiveWeight}% da nota (máximo de ${effectiveWeight} pontos)`}</Data></Cell>
    </Row>
    <Row ss:Height="10"/>
    <Row ss:Height="24" ss:StyleID="Header">
@@ -243,8 +294,16 @@ export function buildExcelString(
     <Cell><Data ss:Type="String">Votos Válidos</Data></Cell>
     ${criteriaHeadersXml}
     <Cell><Data ss:Type="String">Média Geral</Data></Cell>
-    <Cell><Data ss:Type="String">% dos ${effectiveWeight}%</Data></Cell>
-    <Cell><Data ss:Type="String">Pontuação (${effectiveWeight} pts)</Data></Cell>
+    ${
+      useArenaVoice
+        ? `<Cell><Data ss:Type="String">Peso Voto Pop.</Data></Cell>
+    <Cell><Data ss:Type="String">Pts Voto Pop.</Data></Cell>
+    <Cell><Data ss:Type="String">Cadeiras Viradas</Data></Cell>
+    <Cell><Data ss:Type="String">Pts Arena Voice (${arenaWeight}%)</Data></Cell>
+    <Cell><Data ss:Type="String">Nota Final (100 pts)</Data></Cell>`
+        : `<Cell><Data ss:Type="String">% dos ${effectiveWeight}%</Data></Cell>
+    <Cell><Data ss:Type="String">Pontuação (${effectiveWeight} pts)</Data></Cell>`
+    }
    </Row>
    ${rowsXml}
   </Table>
@@ -282,6 +341,9 @@ export function exportToPDF(
   }
 
   const effectiveWeight = popularVoteWeight ?? results[0]?.popularVoteWeight ?? 20;
+  const useArenaVoice = Boolean(results[0]?.useArenaVoice);
+  const arenaWeight = results[0]?.arenaVoiceWeight ?? 0;
+  const chairsCount = results[0]?.chairsCount ?? 0;
   const criteriaColumns = getCriteriaColumns(results, questions);
 
   const rowsHtml = results
@@ -299,9 +361,24 @@ export function exportToPDF(
       const criteriaTds = criteriaColumns
         .map((col) => {
           const found = r.criteriaScores?.find((c) => c.title === col);
-          return `<td style="text-align: center;">${r.hasEvaluations && found ? found.formatted : 'Sem avaliações'}</td>`;
+          return `<td style="text-align: center;">${r.hasPopularEvaluations && found ? found.formatted : 'Sem avaliações'}</td>`;
         })
         .join('');
+
+      if (useArenaVoice) {
+        return `
+      <tr>
+        <td style="text-align: center;"><span style="display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; ${badgeColor}">${rankText}</span></td>
+        <td style="font-weight: 600;">${r.name}</td>
+        <td style="text-align: center;">${r.totalVotes}</td>
+        ${criteriaTds}
+        <td style="text-align: center; font-weight: bold; background: #fafafa;">${r.formattedGeneral}</td>
+        <td style="text-align: center;">${r.formattedPopularContribution}</td>
+        <td style="text-align: center;">${r.hasEvaluations ? `${r.turnedChairsCount}/${r.chairsCount || chairsCount}` : 'Sem avaliações'}</td>
+        <td style="text-align: center;">${r.formattedArenaVoicePoints}</td>
+        <td style="text-align: center; font-weight: bold; font-size: 13px; color: #b8860b; background: #fffbe6;">${r.formattedFinalScore}</td>
+      </tr>`;
+      }
 
       return `
       <tr>
@@ -426,8 +503,15 @@ export function exportToPDF(
         <th style="width: 70px;">Votos</th>
         ${criteriaThs}
         <th style="width: 80px;">Média Geral</th>
-        <th style="width: 80px;">% Voto Pop.</th>
-        <th style="width: 100px;">Pontos (${effectiveWeight} pts)</th>
+        ${
+          useArenaVoice
+            ? `<th style="width: 85px;">Pts Voto Pop. (${effectiveWeight}%)</th>
+               <th style="width: 75px;">Cadeiras</th>
+               <th style="width: 85px;">Pts Arena (${arenaWeight}%)</th>
+               <th style="width: 95px;">Nota Final</th>`
+            : `<th style="width: 80px;">% Voto Pop.</th>
+               <th style="width: 100px;">Pontos (${effectiveWeight} pts)</th>`
+        }
       </tr>
     </thead>
     <tbody>
@@ -437,7 +521,11 @@ export function exportToPDF(
 
   <div class="rules-box">
     <strong>Critérios e Diretrizes Oficiais:</strong><br/>
-    • O Voto Popular equivale estritamente a ${effectiveWeight}% da avaliação geral da Arena Voice (máximo de ${effectiveWeight} pontos).<br/>
+    ${
+      useArenaVoice
+        ? `• Modelo combinado: Voto Popular (${effectiveWeight}%) + Arena Voice (${arenaWeight}%), totalizando até 100 pontos.<br/>`
+        : `• O Voto Popular equivale estritamente a ${effectiveWeight}% da avaliação geral da Arena Voice (máximo de ${effectiveWeight} pontos).<br/>`
+    }
     • Critérios avaliados no evento: ${criteriaColumns.join(', ') || 'Critérios configurados'}.<br/>
     • <code>Pontuação = (Média Geral / 5) × ${effectiveWeight}</code> | <code>Percentual = (Média Geral / 5) × 100%</code>.<br/>
     • Ordenação realizada com precisão matemática completa, respeitando empates reais na classificação.

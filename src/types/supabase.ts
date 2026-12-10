@@ -69,6 +69,86 @@ export interface QuestionMetric {
   average_score: number;
 }
 
+export interface ArenaChairBreakdownItem {
+  chair_number: number;
+  label: string;
+  weight: number;
+  turned: boolean;
+}
+
+export interface ArenaChairConfig {
+  id?: string;
+  eventId?: string;
+  chairNumber: number;
+  label: string;
+  weight: number;
+}
+
+export interface ProjectChairState {
+  chairId: string;
+  chairNumber: number;
+  label: string;
+  weight: number;
+  turned: boolean;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+  updatedByName?: string | null;
+}
+
+export interface ArenaVoiceBoardProject {
+  projectId: string;
+  projectName: string;
+  projectCategory?: string;
+  projectOrder: number;
+  active: boolean;
+  hasChairRecord: boolean;
+  chairStates: ProjectChairState[];
+  turnedCount: number;
+  turnedWeight: number;
+}
+
+export interface ArenaChairAuditLog {
+  id: string;
+  eventId: string;
+  projectId: string;
+  projectName?: string;
+  chairNumber: number;
+  oldTurned: boolean | null;
+  newTurned: boolean;
+  changedBy: string | null;
+  changedByName?: string;
+  changedAt: string;
+  actionType: string;
+}
+
+export interface ArenaVoiceConfigData {
+  eventId: string;
+  useArenaVoice: boolean;
+  popularVoteWeight: number;
+  arenaVoiceWeight: number;
+  chairsCount: number;
+  chairs: ArenaChairConfig[];
+  hasVotes: boolean;
+  hasChairEvaluations: boolean;
+  isLocked: boolean;
+  resultsPublished: boolean;
+}
+
+export interface ArenaVoiceBoardData {
+  eventId: string;
+  eventName: string;
+  eventStatus: string;
+  resultsPublished: boolean;
+  useArenaVoice: boolean;
+  popularVoteWeight: number;
+  arenaVoiceWeight: number;
+  chairsCount: number;
+  totalChairWeight: number;
+  chairs: ArenaChairConfig[];
+  projects: ArenaVoiceBoardProject[];
+  auditLogs: ArenaChairAuditLog[];
+}
+
 export interface ResultRow {
   id: string;
   event_id: string;
@@ -85,6 +165,15 @@ export interface ResultRow {
   popular_points: number | null;
   popular_vote_weight?: number | null;
   questions_metrics?: QuestionMetric[];
+  arena_voice_turned_count?: number;
+  arena_voice_turned_weight?: number;
+  arena_voice_total_weight?: number;
+  arena_voice_percentage?: number;
+  arena_voice_points?: number;
+  arena_voice_weight?: number;
+  final_score?: number | null;
+  chairs_breakdown?: ArenaChairBreakdownItem[];
+  has_chair_record?: boolean;
   updated_at: string;
 }
 
@@ -169,6 +258,9 @@ export interface EventSettingsRow {
   default_round_duration: number; // 10 to 3600 seconds
   popular_vote_weight: number; // 0.00 to 100.00 percent
   show_realtime_screen: boolean;
+  use_arena_voice?: boolean;
+  arena_voice_weight?: number;
+  chairs_count?: number;
   created_at: string;
   updated_at: string;
   updated_by?: string | null;
@@ -179,6 +271,9 @@ export interface EventSettings {
   defaultRoundDuration: number;
   popularVoteWeight: number;
   showRealtimeScreen: boolean;
+  useArenaVoice: boolean;
+  arenaVoiceWeight: number;
+  chairsCount: number;
   createdAt?: string;
   updatedAt?: string;
   updatedBy?: string | null;

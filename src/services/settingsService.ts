@@ -21,6 +21,9 @@ export const DEFAULT_SETTINGS: Omit<EventSettings, 'eventId'> = {
   defaultRoundDuration: 60, // 60 segundos padrão
   popularVoteWeight: 20.0, // 20% do Voto Popular
   showRealtimeScreen: true,
+  useArenaVoice: false,
+  arenaVoiceWeight: 0,
+  chairsCount: 0,
 };
 
 const STORAGE_PREFIX = 'arena_voice_event_settings_';
@@ -32,6 +35,9 @@ function mapSettingsRow(row: EventSettingsRow): EventSettings {
     defaultRoundDuration: Number(row.default_round_duration ?? 60),
     popularVoteWeight: Number(row.popular_vote_weight ?? 20.0),
     showRealtimeScreen: Boolean(row.show_realtime_screen ?? true),
+    useArenaVoice: Boolean(row.use_arena_voice ?? false),
+    arenaVoiceWeight: Number(row.arena_voice_weight ?? 0),
+    chairsCount: Number(row.chairs_count ?? 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
@@ -281,6 +287,9 @@ export class SettingsService {
       defaultRoundDuration: newDuration,
       popularVoteWeight: newWeight,
       showRealtimeScreen: newShowScreen,
+      useArenaVoice: current.useArenaVoice,
+      arenaVoiceWeight: current.arenaVoiceWeight,
+      chairsCount: current.chairsCount,
       updatedAt: new Date().toISOString(),
     };
 
@@ -385,6 +394,9 @@ export class SettingsService {
             defaultRoundDuration: Number(parsed.defaultRoundDuration ?? 60),
             popularVoteWeight: Number(parsed.popularVoteWeight ?? 20.0),
             showRealtimeScreen: Boolean(parsed.showRealtimeScreen ?? true),
+            useArenaVoice: Boolean(parsed.useArenaVoice ?? false),
+            arenaVoiceWeight: Number(parsed.arenaVoiceWeight ?? 0),
+            chairsCount: Number(parsed.chairsCount ?? 0),
             updatedAt: parsed.updatedAt,
           };
         }

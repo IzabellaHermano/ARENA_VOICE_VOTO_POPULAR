@@ -12,6 +12,7 @@ import {
   PublishResultsBanner,
   ProjectResultCard,
   CriteriaComparisonChart,
+  ArenaVoiceComparisonChart,
   ParticipationChart,
   ResultsTable,
   ExportModal,
@@ -24,6 +25,7 @@ import {
   LayoutGrid,
   BarChart3,
   Table as TableIcon,
+  Armchair,
 } from 'lucide-react';
 
 export const AdminResultsPage: React.FC = () => {
@@ -126,7 +128,9 @@ export const AdminResultsPage: React.FC = () => {
     return () => unsub();
   }, [activeEventId]);
 
-  // 4. Constrói o ranking matemático oficial respeitando todas as regras da Etapa 6
+  const useArenaVoice = Boolean(eventSettings?.useArenaVoice);
+
+  // 4. Constrói o ranking matemático oficial respeitando todas as regras (com ou sem Arena Voice)
   const rankedResults: ProjectScoringResult[] = useMemo(() => {
     const resultsMap = new Map<string, ResultDocument>();
     resultsList.forEach((r) => {
@@ -136,13 +140,33 @@ export const AdminResultsPage: React.FC = () => {
       projects,
       resultsMap,
       eventSettings?.popularVoteWeight ?? 20,
-      questions
+      questions,
+      useArenaVoice
+        ? {
+            useArenaVoice: true,
+            arenaVoiceWeight: eventSettings?.arenaVoiceWeight ?? 0,
+            chairsCount: eventSettings?.chairsCount ?? 0,
+          }
+        : undefined
     );
-  }, [projects, resultsList, eventSettings?.popularVoteWeight, questions]);
+  }, [
+    projects,
+    resultsList,
+    eventSettings?.popularVoteWeight,
+    eventSettings?.useArenaVoice,
+    eventSettings?.arenaVoiceWeight,
+    eventSettings?.chairsCount,
+    useArenaVoice,
+    questions,
+  ]);
 
   // Estatísticas Rápidas
   const totalVotesCount = useMemo(() => {
     return rankedResults.reduce((acc, p) => acc + (p.totalVotes || 0), 0);
+  }, [rankedResults]);
+
+  const totalTurnedChairsCount = useMemo(() => {
+    return rankedResults.reduce((acc, p) => acc + (p.turnedChairsCount || 0), 0);
   }, [rankedResults]);
 
   const topProject = rankedResults.find((p) => p.rank === 1);
@@ -177,17 +201,21 @@ export const AdminResultsPage: React.FC = () => {
             <ArenaLogo variant="textWithSlogan" width={240} />
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-white mt-2">
-            Dashboard Geral de Resultados — Voto Popular
+            {useArenaVoice
+              ? 'Dashboard Geral de Resultados — Pódio Unificado'
+              : 'Dashboard Geral de Resultados — Voto Popular'}
           </h2>
           <p className="text-xs text-gray-400">
-            Apuração em tempo real com dados agregados do sistema.
+            {useArenaVoice
+              ? `Consolidação oficial combinando Voto Popular (${eventSettings?.popularVoteWeight ?? 60}%) e Arena Voice (${eventSettings?.arenaVoiceWeight ?? 40}%).`
+              : 'Apuração em tempo real com dados agregados do sistema.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Botão de Exibição do Telão */}
           <a
-            href="/resultados/telao"
+            href={activeEventId ? `/telao/${activeEventId}` : '/resultados/telao'}
             target="_blank"
             rel="noopener noreferrer"
             className="bg-gradient-to-r from-arena-gold/20 to-amber-600/20 hover:from-arena-gold/30 hover:to-amber-600/30 text-arena-gold border border-arena-gold/40 text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 transition-all shadow-yellow-glow"
@@ -215,46 +243,109 @@ export const AdminResultsPage: React.FC = () => {
         isUpdating={isUpdatingPublish}
       />
 
-      {/* 4 Cards de Estatísticas Rápidas do Evento */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
-          <span className="text-[11px] font-semibold uppercase text-gray-400">Total de Projetos</span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black text-white">{projects.length}</span>
-            <span className="text-xs text-arena-blue font-bold">Na competição</span>
+      {/* Cards de Estatísticas Rápidas do Evento */}
+      {useArenaVoice ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
+            <span className="text-[11px] font-semibold uppercase text-gray-400">Total de Projetos</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-white">{projects.length}</span>
+              <span className="text-[10px] text-arena-blue font-bold">Na competição</span>
+            </div>
           </div>
-        </div>
 
-        <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
-          <span className="text-[11px] font-semibold uppercase text-gray-400">Votos Computados</span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black text-arena-blueLight font-mono">{totalVotesCount}</span>
-            <span className="text-xs text-gray-400 font-semibold">100% únicos</span>
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
+            <span className="text-[11px] font-semibold uppercase text-gray-400">Votos Computados</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-arena-blueLight font-mono">{totalVotesCount}</span>
+              <span className="text-[10px] text-gray-400 font-semibold">Únicos</span>
+            </div>
           </div>
-        </div>
 
-        <div className="p-4 rounded-2xl bg-arena-card border border-arena-gold/30 bg-gradient-to-br from-arena-gold/10 to-transparent">
-          <span className="text-[11px] font-bold uppercase text-arena-gold">Líder Atual</span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-sm sm:text-base font-black text-white line-clamp-1">
-              {topProject ? topProject.name : 'Aguardando'}
-            </span>
-            <span className="text-xs font-black text-arena-gold font-mono shrink-0 ml-1">
-              {topProject?.hasEvaluations ? `${topProject.formattedPoints} pts` : '-'}
-            </span>
+          <div className="p-4 rounded-2xl bg-arena-card border border-emerald-500/30">
+            <span className="text-[11px] font-semibold uppercase text-emerald-400">Peso Voto Popular</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-emerald-400 font-mono">
+                {eventSettings?.popularVoteWeight ?? 60}%
+              </span>
+              <span className="text-[10px] text-gray-400">Público</span>
+            </div>
           </div>
-        </div>
 
-        <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
-          <span className="text-[11px] font-semibold uppercase text-gray-400">Peso no Evento</span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black text-emerald-400 font-mono">
-              {eventSettings?.popularVoteWeight ?? 20}%
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-red/30">
+            <span className="text-[11px] font-semibold uppercase text-arena-red">Peso Arena Voice</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-arena-red font-mono">
+                {eventSettings?.arenaVoiceWeight ?? 40}%
+              </span>
+              <span className="text-[10px] text-gray-400">{eventSettings?.chairsCount ?? 0} cadeiras</span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
+            <span className="text-[11px] font-semibold uppercase text-gray-400 flex items-center gap-1">
+              <Armchair className="w-3.5 h-3.5 text-arena-gold" />
+              Cadeiras Viradas
             </span>
-            <span className="text-xs text-gray-400 font-semibold">Voto Popular</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-white font-mono">{totalTurnedChairsCount}</span>
+              <span className="text-[10px] text-gray-400">No evento</span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-gold/30 bg-gradient-to-br from-arena-gold/10 to-transparent">
+            <span className="text-[11px] font-bold uppercase text-arena-gold">Líder Atual</span>
+            <div className="mt-1">
+              <span className="text-sm font-black text-white line-clamp-1 block">
+                {topProject ? topProject.name : 'Aguardando'}
+              </span>
+              <span className="text-xs font-black text-arena-gold font-mono">
+                {topProject?.hasEvaluations ? `${topProject.formattedFinalScore} pts` : '-'}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
+            <span className="text-[11px] font-semibold uppercase text-gray-400">Total de Projetos</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-white">{projects.length}</span>
+              <span className="text-xs text-arena-blue font-bold">Na competição</span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
+            <span className="text-[11px] font-semibold uppercase text-gray-400">Votos Computados</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-arena-blueLight font-mono">{totalVotesCount}</span>
+              <span className="text-xs text-gray-400 font-semibold">100% únicos</span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-gold/30 bg-gradient-to-br from-arena-gold/10 to-transparent">
+            <span className="text-[11px] font-bold uppercase text-arena-gold">Líder Atual</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-sm sm:text-base font-black text-white line-clamp-1">
+                {topProject ? topProject.name : 'Aguardando'}
+              </span>
+              <span className="text-xs font-black text-arena-gold font-mono shrink-0 ml-1">
+                {topProject?.hasEvaluations ? `${topProject.formattedPoints} pts` : '-'}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-arena-card border border-arena-border">
+            <span className="text-[11px] font-semibold uppercase text-gray-400">Peso no Evento</span>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-black text-emerald-400 font-mono">
+                {eventSettings?.popularVoteWeight ?? 20}%
+              </span>
+              <span className="text-xs text-gray-400 font-semibold">Voto Popular</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Abas de Visualização do Dashboard */}
       <div className="flex items-center gap-1.5 p-1 bg-black/40 rounded-xl border border-arena-border w-fit">
@@ -318,6 +409,14 @@ export const AdminResultsPage: React.FC = () => {
           {/* Conteúdo da Aba: Gráficos Comparativos */}
           {activeTab === 'charts' && (
             <div className="space-y-6 animate-fade-in">
+              {useArenaVoice && (
+                <ArenaVoiceComparisonChart
+                  projects={rankedResults}
+                  popularVoteWeight={eventSettings?.popularVoteWeight ?? 60}
+                  arenaVoiceWeight={eventSettings?.arenaVoiceWeight ?? 40}
+                  chairsCount={eventSettings?.chairsCount ?? 0}
+                />
+              )}
               <CriteriaComparisonChart projects={rankedResults} questions={questions} />
               <ParticipationChart projects={rankedResults} />
             </div>
@@ -330,6 +429,9 @@ export const AdminResultsPage: React.FC = () => {
                 results={rankedResults}
                 questions={questions}
                 popularVoteWeight={eventSettings?.popularVoteWeight ?? 20}
+                useArenaVoice={useArenaVoice}
+                arenaVoiceWeight={eventSettings?.arenaVoiceWeight ?? 0}
+                chairsCount={eventSettings?.chairsCount ?? 0}
               />
             </div>
           )}

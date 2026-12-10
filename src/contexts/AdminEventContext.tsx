@@ -1,12 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { EventDocument } from '@/types';
+import { EventDocument, EventSettings } from '@/types';
 import { EventService } from '@/services/eventService';
+import { SettingsService } from '@/services/settingsService';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 
 export interface AdminEventContextType {
   currentEventId: string | null;
   currentEvent: EventDocument | null;
+  currentEventSettings: EventSettings | null;
+  useArenaVoice: boolean;
   userEventRole: 'superadmin' | 'admin' | 'operator' | null;
   isEventAdmin: boolean;
   isEventOperator: boolean;
@@ -35,6 +38,7 @@ export const AdminEventProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   const [currentEvent, setCurrentEvent] = useState<EventDocument | null>(null);
+  const [currentEventSettings, setCurrentEventSettings] = useState<EventSettings | null>(null);
   const [userEventRole, setUserEventRole] = useState<'superadmin' | 'admin' | 'operator' | null>(() => {
     if (role === 'superadmin') return 'superadmin';
     return null;
@@ -44,15 +48,33 @@ export const AdminEventProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const isEventAdmin = role === 'superadmin' || userEventRole === 'superadmin' || userEventRole === 'admin';
   const isEventOperator = !isEventAdmin && userEventRole === 'operator';
+  const useArenaVoice = Boolean(currentEventSettings?.useArenaVoice);
 
   const clearAuthorizationError = useCallback(() => {
     setAuthorizationError(null);
   }, []);
 
+  // Monitora configurações do evento ativo em tempo real (incluindo flag useArenaVoice)
+  useEffect(() => {
+    if (!currentEventId || !isAuthenticated) {
+      setCurrentEventSettings(null);
+      return;
+    }
+
+    const unsub = SettingsService.subscribeToSettings(
+      currentEventId,
+      (settings) => setCurrentEventSettings(settings),
+      (err) => console.warn('[AdminEventContext] Aviso settings:', err?.message)
+    );
+
+    return () => unsub();
+  }, [currentEventId, isAuthenticated]);
+
   // Monitora e valida autorização do evento atual em tempo real via Supabase
   useEffect(() => {
     if (!currentEventId) {
       setCurrentEvent(null);
+      setCurrentEventSettings(null);
       setUserEventRole(null);
       setIsLoadingEvent(false);
       return;
@@ -190,8 +212,12 @@ export const AdminEventProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const refreshCurrentEvent = useCallback(async () => {
     if (!currentEventId) return;
     try {
-      const doc = await EventService.getEventById(currentEventId);
+      const [doc, st] = await Promise.all([
+        EventService.getEventById(currentEventId),
+        SettingsService.getSettings(currentEventId),
+      ]);
       if (doc) setCurrentEvent(doc);
+      if (st) setCurrentEventSettings(st);
     } catch (err) {
       console.warn('Erro ao atualizar dados do evento:', err);
     }
@@ -202,6 +228,8 @@ export const AdminEventProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       value={{
         currentEventId,
         currentEvent,
+        currentEventSettings,
+        useArenaVoice,
         userEventRole,
         isEventAdmin,
         isEventOperator,

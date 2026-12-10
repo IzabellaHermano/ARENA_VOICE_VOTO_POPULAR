@@ -23,6 +23,7 @@ import AdminResultsPage from '@/pages/admin/AdminResultsPage';
 import AdminSettingsPage from '@/pages/admin/AdminSettingsPage';
 import AdminUsersPage from '@/pages/admin/AdminUsersPage';
 import AdminQuestionsPage from '@/pages/admin/AdminQuestionsPage';
+import AdminArenaVoicePage from '@/pages/admin/AdminArenaVoicePage';
 
 export const AppRoutes: React.FC = () => {
   return (
@@ -67,6 +68,7 @@ export const AppRoutes: React.FC = () => {
         <Route path="perguntas" element={<AdminQuestionsPage />} />
         <Route path="criterios" element={<Navigate to="/admin/perguntas" replace />} />
         <Route path="votacao" element={<AdminRoundPage />} />
+        <Route path="arena-voice" element={<AdminArenaVoicePage />} />
         <Route path="rodada" element={<Navigate to="/admin/votacao" replace />} />
         <Route path="resultados" element={<AdminResultsPage />} />
         <Route

@@ -22,6 +22,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 }) => {
   if (!isOpen) return null;
   const effectiveWeight = popularVoteWeight ?? results[0]?.popularVoteWeight ?? 20;
+  const useArenaVoice = Boolean(results[0]?.useArenaVoice);
+  const arenaWeight = results[0]?.arenaVoiceWeight ?? 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
@@ -42,7 +44,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             Exportar Resultados Oficiais
           </h3>
           <p className="text-xs text-gray-400">
-            Selecione o formato para download dos dados consolidados do Voto Popular ({effectiveWeight}%).
+            {useArenaVoice
+              ? `Selecione o formato para download dos dados unificados (Voto Popular ${effectiveWeight}% + Arena Voice ${arenaWeight}%).`
+              : `Selecione o formato para download dos dados consolidados do Voto Popular (${effectiveWeight}%).`}
           </p>
         </div>
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ProjectScoringResult } from '@/utils/scoring';
-import { Trophy, Award, Medal, Users, AlertCircle } from 'lucide-react';
+import { Trophy, Award, Medal, Users, AlertCircle, Armchair } from 'lucide-react';
 
 interface ProjectResultCardProps {
   project: ProjectScoringResult;
@@ -112,24 +112,97 @@ export const ProjectResultCard: React.FC<ProjectResultCardProps> = ({ project, p
         {/* Pontuação Oficial em Destaque */}
         {project.hasEvaluations ? (
           <div className="space-y-3.5 pt-2 border-t border-arena-border/50">
-            {/* Indicadores Principais em Cards Compactos */}
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="p-2 rounded-xl bg-white/5 border border-white/5">
-                <span className="block text-[10px] text-gray-400 font-semibold uppercase">Média Geral</span>
-                <span className="text-base sm:text-lg font-black text-white">{project.formattedGeneral}</span>
-                <span className="block text-[9px] text-gray-500">escala 1-5</span>
+            {project.useArenaVoice ? (
+              <>
+                {/* Nota Final Combinada em Destaque */}
+                <div className="p-3 rounded-xl bg-gradient-to-r from-arena-gold/15 via-arena-black/80 to-arena-red/15 border border-arena-gold/40 flex items-center justify-between">
+                  <div>
+                    <span className="block text-[10px] text-arena-gold font-extrabold uppercase tracking-wider">
+                      Nota Final Combinada
+                    </span>
+                    <span className="text-[10px] text-gray-400">
+                      Voto Popular ({cardWeight}%) + Arena Voice ({project.arenaVoiceWeight}%)
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-2xl font-black text-arena-gold font-mono">
+                      {project.formattedFinalScore}
+                    </span>
+                    <span className="block text-[9px] text-arena-gold/70 font-mono">máx 100 pts</span>
+                  </div>
+                </div>
+
+                {/* Indicadores Separados: Voto Popular e Arena Voice */}
+                <div className="grid grid-cols-2 gap-2 text-center">
+                  <div className="p-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-0.5">
+                    <span className="block text-[10px] text-emerald-400 font-bold uppercase">
+                      Voto Popular
+                    </span>
+                    <span className="text-base font-black text-white font-mono">
+                      {project.formattedPopularContribution} pts
+                    </span>
+                    <span className="block text-[10px] text-gray-400">
+                      Média: <strong className="text-white">{project.formattedGeneral}</strong> (
+                      {project.formattedPercentage})
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-arena-red/5 border border-arena-red/20 space-y-0.5">
+                    <span className="block text-[10px] text-arena-red font-bold uppercase flex items-center justify-center gap-1">
+                      <Armchair className="w-3 h-3" />
+                      Arena Voice
+                    </span>
+                    <span className="text-base font-black text-white font-mono">
+                      {project.formattedArenaVoicePoints} pts
+                    </span>
+                    <span className="block text-[10px] text-gray-400">
+                      Cadeiras:{' '}
+                      <strong className="text-arena-gold">
+                        {project.turnedChairsCount}/{project.chairsCount}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Status Compacto das Cadeiras */}
+                {project.chairsBreakdown && project.chairsBreakdown.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {project.chairsBreakdown.map((ch) => (
+                      <span
+                        key={ch.chair_number}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
+                          ch.turned
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : 'bg-white/5 text-gray-500 border-white/10'
+                        }`}
+                        title={`${ch.label} (Peso ${ch.weight}): ${ch.turned ? 'Virou' : 'Não virou'}`}
+                      >
+                        C{ch.chair_number} ({ch.weight})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              /* Indicadores Clássicos (Somente Voto Popular) */
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2 rounded-xl bg-white/5 border border-white/5">
+                  <span className="block text-[10px] text-gray-400 font-semibold uppercase">Média Geral</span>
+                  <span className="text-base sm:text-lg font-black text-white">{project.formattedGeneral}</span>
+                  <span className="block text-[9px] text-gray-500">escala 1-5</span>
+                </div>
+                <div className="p-2 rounded-xl bg-white/5 border border-white/5">
+                  <span className="block text-[10px] text-gray-400 font-semibold uppercase">Percentual</span>
+                  <span className="text-base sm:text-lg font-black text-arena-blueLight">{project.formattedPercentage}</span>
+                  <span className="block text-[9px] text-gray-500">dos {cardWeight}%</span>
+                </div>
+                <div className="p-2 rounded-xl bg-gradient-to-b from-arena-gold/15 to-transparent border border-arena-gold/30">
+                  <span className="block text-[10px] text-arena-gold font-bold uppercase">Nota Voto Pop.</span>
+                  <span className="text-base sm:text-lg font-black text-arena-gold">{project.formattedPoints}</span>
+                  <span className="block text-[9px] text-arena-gold/70">máx {cardWeight} pts</span>
+                </div>
               </div>
-              <div className="p-2 rounded-xl bg-white/5 border border-white/5">
-                <span className="block text-[10px] text-gray-400 font-semibold uppercase">Percentual</span>
-                <span className="text-base sm:text-lg font-black text-arena-blueLight">{project.formattedPercentage}</span>
-                <span className="block text-[9px] text-gray-500">dos {cardWeight}%</span>
-              </div>
-              <div className="p-2 rounded-xl bg-gradient-to-b from-arena-gold/15 to-transparent border border-arena-gold/30">
-                <span className="block text-[10px] text-arena-gold font-bold uppercase">Nota Voto Pop.</span>
-                <span className="text-base sm:text-lg font-black text-arena-gold">{project.formattedPoints}</span>
-                <span className="block text-[9px] text-arena-gold/70">máx {cardWeight} pts</span>
-              </div>
-            </div>
+            )}
 
             {/* Barras Horizontais dos Critérios Dinâmicos */}
             <div className="space-y-2 pt-1 text-xs">

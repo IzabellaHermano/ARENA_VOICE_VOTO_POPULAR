@@ -81,6 +81,15 @@ export interface ResultDocument {
   popularPoints: number | null;
   popularVoteWeight?: number | null;
   questionsMetrics?: any[];
+  arenaVoiceTurnedCount?: number;
+  arenaVoiceTurnedWeight?: number;
+  arenaVoiceTotalWeight?: number;
+  arenaVoicePercentage?: number;
+  arenaVoicePoints?: number;
+  arenaVoiceWeight?: number;
+  finalScore?: number | null;
+  chairsBreakdown?: Array<{ chair_number: number; label: string; weight: number; turned: boolean }>;
+  hasChairRecord?: boolean;
   updatedAt: Timestamp;
 }
 

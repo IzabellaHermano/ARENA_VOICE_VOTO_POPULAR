@@ -79,6 +79,8 @@ export const BigScreenRankingPage: React.FC = () => {
   }, [targetEventId]);
 
   // 6. Calcula o ranking com precisão matemática completa e suporte a empates
+  const useArenaVoice = Boolean(eventSettings?.useArenaVoice);
+
   const rankedResults = useMemo(() => {
     const resultsMap = new Map<string, ResultDocument>();
     resultsList.forEach((r) => {
@@ -88,9 +90,24 @@ export const BigScreenRankingPage: React.FC = () => {
       projects,
       resultsMap,
       eventSettings?.popularVoteWeight ?? 20,
-      questions
+      questions,
+      useArenaVoice
+        ? {
+            useArenaVoice: true,
+            arenaVoiceWeight: eventSettings?.arenaVoiceWeight ?? 0,
+            chairsCount: eventSettings?.chairsCount ?? 0,
+          }
+        : undefined
     );
-  }, [projects, resultsList, eventSettings?.popularVoteWeight, questions]);
+  }, [
+    projects,
+    resultsList,
+    eventSettings?.popularVoteWeight,
+    eventSettings?.arenaVoiceWeight,
+    eventSettings?.chairsCount,
+    useArenaVoice,
+    questions,
+  ]);
 
   // Controle de Tela Cheia
   const toggleFullscreen = () => {
@@ -218,13 +235,32 @@ export const BigScreenRankingPage: React.FC = () => {
                 <h3 className="font-extrabold text-sm sm:text-base text-gray-100 line-clamp-1">
                   {secondPlace.name}
                 </h3>
-                <div className="text-2xl sm:text-3xl font-black text-white font-mono mt-0.5">
-                  {secondPlace.formattedGeneral}
-                </div>
-                <div className="text-[10px] text-gray-400 uppercase font-semibold">Média Geral</div>
-                <div className="text-xs font-bold text-slate-300 mt-1 bg-white/5 px-2 py-0.5 rounded-md inline-block">
-                  {secondPlace.formattedPoints} pts
-                </div>
+                {useArenaVoice ? (
+                  <>
+                    <div className="text-2xl sm:text-3xl font-black text-white font-mono mt-0.5">
+                      {secondPlace.formattedFinalScore}
+                    </div>
+                    <div className="text-[10px] text-gray-400 uppercase font-semibold">Nota Final (100 pts)</div>
+                    <div className="mt-1 flex flex-wrap justify-center gap-1 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        Pop: {secondPlace.formattedPopularContribution} pts
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-arena-red/15 text-red-300 border border-arena-red/30">
+                        Arena: {secondPlace.formattedArenaVoicePoints} pts ({secondPlace.turnedChairsCount}/{secondPlace.chairsCount})
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl sm:text-3xl font-black text-white font-mono mt-0.5">
+                      {secondPlace.formattedGeneral}
+                    </div>
+                    <div className="text-[10px] text-gray-400 uppercase font-semibold">Média Geral</div>
+                    <div className="text-xs font-bold text-slate-300 mt-1 bg-white/5 px-2 py-0.5 rounded-md inline-block">
+                      {secondPlace.formattedPoints} pts
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <div className="text-center mb-3 text-gray-500 text-xs">Sem 2º Lugar</div>
@@ -251,13 +287,32 @@ export const BigScreenRankingPage: React.FC = () => {
                 <h3 className="font-black text-base sm:text-xl text-arena-goldLight line-clamp-1">
                   {firstPlace.name}
                 </h3>
-                <div className="text-3xl sm:text-5xl font-black text-arena-gold font-mono mt-0.5">
-                  {firstPlace.formattedGeneral}
-                </div>
-                <div className="text-xs text-yellow-200 uppercase font-bold tracking-wider">Média Geral</div>
-                <div className="text-sm font-black text-black bg-arena-gold px-3 py-1 rounded-full mt-1.5 shadow-gold-glow inline-block">
-                  {firstPlace.formattedPoints} pontos
-                </div>
+                {useArenaVoice ? (
+                  <>
+                    <div className="text-3xl sm:text-5xl font-black text-arena-gold font-mono mt-0.5">
+                      {firstPlace.formattedFinalScore}
+                    </div>
+                    <div className="text-xs text-yellow-200 uppercase font-bold tracking-wider">Nota Final Unificada</div>
+                    <div className="mt-1.5 flex flex-wrap justify-center gap-1 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                        Pop: {firstPlace.formattedPopularContribution} pts
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-arena-red/20 text-red-300 border border-arena-red/40">
+                        Arena: {firstPlace.formattedArenaVoicePoints} pts ({firstPlace.turnedChairsCount}/{firstPlace.chairsCount})
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-3xl sm:text-5xl font-black text-arena-gold font-mono mt-0.5">
+                      {firstPlace.formattedGeneral}
+                    </div>
+                    <div className="text-xs text-yellow-200 uppercase font-bold tracking-wider">Média Geral</div>
+                    <div className="text-sm font-black text-black bg-arena-gold px-3 py-1 rounded-full mt-1.5 shadow-gold-glow inline-block">
+                      {firstPlace.formattedPoints} pontos
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <div className="text-center mb-3 text-gray-500 text-xs">Sem 1º Lugar</div>
@@ -284,13 +339,32 @@ export const BigScreenRankingPage: React.FC = () => {
                 <h3 className="font-extrabold text-sm sm:text-base text-gray-100 line-clamp-1">
                   {thirdPlace.name}
                 </h3>
-                <div className="text-2xl sm:text-3xl font-black text-white font-mono mt-0.5">
-                  {thirdPlace.formattedGeneral}
-                </div>
-                <div className="text-[10px] text-gray-400 uppercase font-semibold">Média Geral</div>
-                <div className="text-xs font-bold text-amber-300 mt-1 bg-white/5 px-2 py-0.5 rounded-md inline-block">
-                  {thirdPlace.formattedPoints} pts
-                </div>
+                {useArenaVoice ? (
+                  <>
+                    <div className="text-2xl sm:text-3xl font-black text-white font-mono mt-0.5">
+                      {thirdPlace.formattedFinalScore}
+                    </div>
+                    <div className="text-[10px] text-gray-400 uppercase font-semibold">Nota Final (100 pts)</div>
+                    <div className="mt-1 flex flex-wrap justify-center gap-1 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        Pop: {thirdPlace.formattedPopularContribution} pts
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-arena-red/15 text-red-300 border border-arena-red/30">
+                        Arena: {thirdPlace.formattedArenaVoicePoints} pts ({thirdPlace.turnedChairsCount}/{thirdPlace.chairsCount})
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl sm:text-3xl font-black text-white font-mono mt-0.5">
+                      {thirdPlace.formattedGeneral}
+                    </div>
+                    <div className="text-[10px] text-gray-400 uppercase font-semibold">Média Geral</div>
+                    <div className="text-xs font-bold text-amber-300 mt-1 bg-white/5 px-2 py-0.5 rounded-md inline-block">
+                      {thirdPlace.formattedPoints} pts
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <div className="text-center mb-3 text-gray-500 text-xs">Sem 3º Lugar</div>
@@ -325,8 +399,19 @@ export const BigScreenRankingPage: React.FC = () => {
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="font-mono font-bold text-white text-sm block">{p.formattedGeneral}</span>
-                    <span className="text-[10px] font-semibold text-arena-gold">{p.formattedPoints} pts</span>
+                    {useArenaVoice ? (
+                      <>
+                        <span className="font-mono font-black text-arena-gold text-sm block">{p.formattedFinalScore} pts</span>
+                        <span className="text-[10px] text-gray-300 block">
+                          Pop: {p.formattedPopularContribution} | Arena: {p.formattedArenaVoicePoints} ({p.turnedChairsCount}/{p.chairsCount})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-mono font-bold text-white text-sm block">{p.formattedGeneral}</span>
+                        <span className="text-[10px] font-semibold text-arena-gold">{p.formattedPoints} pts</span>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}

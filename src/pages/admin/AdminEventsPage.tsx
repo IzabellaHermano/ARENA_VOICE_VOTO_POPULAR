@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useAdminAuth } from '@/hooks/useAdminAuth';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
 import { EventService, EventSummary, EventHistoryCheck } from '@/services/eventService';
-import { EventBannerUpload } from '@/components/admin/EventBannerUpload';
+import { ArenaVoiceService } from '@/services/arenaVoiceService';
+import { supabase, isSupabaseConfigured } from '@/supabase/client';
+import { EventBannerUpload, ArenaVoiceConfigPanel, validateArenaVoiceFormValues } from '@/components/admin';
 import { ArenaLogo } from '@/components/branding';
 import { handleUserError, logTechnicalError } from '@/utils/errorHandler';
 import {
@@ -25,6 +27,7 @@ import {
   AlertTriangle,
   ShieldAlert,
   Loader2,
+  Armchair,
 } from 'lucide-react';
 
 export const AdminEventsPage: React.FC = () => {
@@ -34,11 +37,13 @@ export const AdminEventsPage: React.FC = () => {
     currentEventId,
     selectEvent,
     clearSelectedEvent,
+    refreshCurrentEvent,
     authorizationError,
     clearAuthorizationError,
   } = useAdminEvent();
 
   const [events, setEvents] = useState<EventSummary[]>([]);
+  const [arenaFlagsMap, setArenaFlagsMap] = useState<Record<string, { useArenaVoice: boolean; chairsCount: number }>>({});
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -63,13 +68,49 @@ export const AdminEventsPage: React.FC = () => {
   const [formBannerUrl, setFormBannerUrl] = useState<string>('');
   const [formStatus, setFormStatus] = useState<'draft' | 'active' | 'finished' | 'archived'>('draft');
 
+  // Campos de Configuração Arena Voice (Cadeiras)
+  const [formUseArenaVoice, setFormUseArenaVoice] = useState<boolean>(false);
+  const [formPopularWeight, setFormPopularWeight] = useState<string>('60');
+  const [formArenaWeight, setFormArenaWeight] = useState<string>('40');
+  const [formChairsCount, setFormChairsCount] = useState<number>(5);
+  const [formChairWeights, setFormChairWeights] = useState<string[]>(['10', '15', '20', '25', '30']);
+  const [editArenaLocked, setEditArenaLocked] = useState<boolean>(false);
+  const [editResultsPublished, setEditResultsPublished] = useState<boolean>(false);
+  const [editControlledOverride, setEditControlledOverride] = useState<boolean>(false);
+  const [editAuditReason, setEditAuditReason] = useState<string>('');
+  const [initialArenaSnapshot, setInitialArenaSnapshot] = useState<string>('');
+  const [modalFormError, setModalFormError] = useState<string | null>(null);
+
+  const fetchArenaFlags = async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const { data, error } = await supabase
+        .from('event_settings')
+        .select('event_id, use_arena_voice, chairs_count');
+      if (!error && Array.isArray(data)) {
+        const map: Record<string, { useArenaVoice: boolean; chairsCount: number }> = {};
+        data.forEach((row: any) => {
+          map[row.event_id] = {
+            useArenaVoice: Boolean(row.use_arena_voice),
+            chairsCount: Number(row.chairs_count ?? 0),
+          };
+        });
+        setArenaFlagsMap(map);
+      }
+    } catch {
+      // Silencioso antes da migração
+    }
+  };
+
   // Monitora a lista de eventos em tempo real exclusivamente do Supabase (filtrada pelo usuário)
   useEffect(() => {
     setIsLoading(true);
+    fetchArenaFlags();
     const unsub = EventService.subscribeToEventsList(
       (eventsList) => {
         setEvents(eventsList);
         setIsLoading(false);
+        fetchArenaFlags();
       },
       (err) => {
         setIsLoading(false);
@@ -93,11 +134,22 @@ export const AdminEventsPage: React.FC = () => {
     setFormEventDate('');
     setFormBannerUrl('');
     setFormStatus('draft');
+    setFormUseArenaVoice(false);
+    setFormPopularWeight('60');
+    setFormArenaWeight('40');
+    setFormChairsCount(5);
+    setFormChairWeights(['10', '15', '20', '25', '30']);
+    setEditArenaLocked(false);
+    setEditResultsPublished(false);
+    setEditControlledOverride(false);
+    setEditAuditReason('');
+    setInitialArenaSnapshot('');
+    setModalFormError(null);
     setErrorMessage(null);
     setIsModalOpen(true);
   };
 
-  const openEditModal = (ev: EventSummary) => {
+  const openEditModal = async (ev: EventSummary) => {
     if (!isSuperadmin) {
       setErrorMessage('Operação restrita: Apenas o Superadministrador pode editar informações de eventos.');
       return;
@@ -109,8 +161,51 @@ export const AdminEventsPage: React.FC = () => {
     setFormEventDate(ev.eventDate || '');
     setFormBannerUrl(ev.bannerUrl || '');
     setFormStatus(ev.status);
+    setFormUseArenaVoice(false);
+    setFormPopularWeight('60');
+    setFormArenaWeight('40');
+    setFormChairsCount(3);
+    setFormChairWeights(['10', '20', '30', '20', '20']);
+    setEditArenaLocked(false);
+    setEditResultsPublished(Boolean(ev.resultsPublished));
+    setEditControlledOverride(false);
+    setEditAuditReason('');
+    setModalFormError(null);
     setErrorMessage(null);
     setIsModalOpen(true);
+
+    if (ev.id) {
+      try {
+        const cfg = await ArenaVoiceService.getConfig(ev.id);
+        setFormUseArenaVoice(cfg.useArenaVoice);
+        const popStr = String(cfg.useArenaVoice ? cfg.popularVoteWeight : 60);
+        const arenaStr = String(cfg.useArenaVoice ? cfg.arenaVoiceWeight : 40);
+        const cnt = cfg.useArenaVoice && cfg.chairsCount > 0 ? cfg.chairsCount : 3;
+        const weights = ['10', '15', '20', '25', '30'];
+        cfg.chairs.forEach((c) => {
+          if (c.chairNumber >= 1 && c.chairNumber <= 5) {
+            weights[c.chairNumber - 1] = String(c.weight);
+          }
+        });
+        setFormPopularWeight(popStr);
+        setFormArenaWeight(arenaStr);
+        setFormChairsCount(cnt);
+        setFormChairWeights(weights);
+        setEditArenaLocked(cfg.isLocked);
+        setEditResultsPublished(cfg.resultsPublished);
+        setInitialArenaSnapshot(
+          JSON.stringify({
+            useArenaVoice: cfg.useArenaVoice,
+            pop: cfg.useArenaVoice ? popStr : String(cfg.popularVoteWeight),
+            arena: arenaStr,
+            cnt,
+            weights: weights.slice(0, cnt),
+          })
+        );
+      } catch {
+        // Silencioso se ainda não configurado
+      }
+    }
   };
 
   const closeModal = () => {
@@ -219,9 +314,46 @@ export const AdminEventsPage: React.FC = () => {
 
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalFormError(null);
     if (!formName.trim()) {
-      setErrorMessage('O nome oficial do evento é obrigatório.');
+      setModalFormError('O nome oficial do evento é obrigatório.');
       return;
+    }
+
+    // Valida configuração do Arena Voice antes de qualquer gravação
+    const arenaValidationError = validateArenaVoiceFormValues({
+      useArenaVoice: formUseArenaVoice,
+      popularVoteWeight: formPopularWeight,
+      arenaVoiceWeight: formArenaWeight,
+      chairsCount: formChairsCount,
+      chairWeights: formChairWeights,
+    });
+
+    if (arenaValidationError) {
+      setModalFormError(arenaValidationError);
+      return;
+    }
+
+    const currentSnapshot = JSON.stringify({
+      useArenaVoice: formUseArenaVoice,
+      pop: formUseArenaVoice ? formPopularWeight : '',
+      arena: formArenaWeight,
+      cnt: formChairsCount,
+      weights: formChairWeights.slice(0, formChairsCount),
+    });
+    const hasArenaChanges = Boolean(editingEvent?.id && initialArenaSnapshot && currentSnapshot !== initialArenaSnapshot);
+
+    if (editingEvent?.id && editArenaLocked && hasArenaChanges) {
+      if (!editControlledOverride) {
+        setModalFormError(
+          'Este evento já possui votos ou marcações de cadeiras. Habilite a Operação Administrativa Controlada para alterar os pesos ou cadeiras.'
+        );
+        return;
+      }
+      if (!editAuditReason.trim()) {
+        setModalFormError('Informe o motivo da alteração controlada para registro de auditoria.');
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -238,6 +370,30 @@ export const AdminEventsPage: React.FC = () => {
           bannerUrl: formBannerUrl.trim(),
           status: formStatus,
         });
+
+        if (hasArenaChanges || formUseArenaVoice) {
+          await ArenaVoiceService.configureEvent({
+            eventId: editingEvent.id,
+            useArenaVoice: formUseArenaVoice,
+            popularVoteWeight: formUseArenaVoice ? Number(formPopularWeight) : 20,
+            arenaVoiceWeight: formUseArenaVoice ? Number(formArenaWeight) : 0,
+            chairs: formUseArenaVoice
+              ? formChairWeights.slice(0, formChairsCount).map((w, idx) => ({
+                  chairNumber: idx + 1,
+                  label: `Cadeira ${idx + 1}`,
+                  weight: Number(w),
+                }))
+              : [],
+            forceRecalculate: editControlledOverride,
+            auditReason: editAuditReason,
+          });
+        }
+
+        if (currentEventId === editingEvent.id) {
+          await refreshCurrentEvent();
+        }
+        await fetchArenaFlags();
+
         setEvents((prev) =>
           prev.map((e) =>
             e.id === updated.id
@@ -256,6 +412,23 @@ export const AdminEventsPage: React.FC = () => {
           bannerUrl: formBannerUrl.trim(),
           status: formStatus,
         });
+
+        if (formUseArenaVoice && created.id) {
+          await ArenaVoiceService.configureEvent({
+            eventId: created.id,
+            useArenaVoice: true,
+            popularVoteWeight: Number(formPopularWeight),
+            arenaVoiceWeight: Number(formArenaWeight),
+            chairs: formChairWeights.slice(0, formChairsCount).map((w, idx) => ({
+              chairNumber: idx + 1,
+              label: `Cadeira ${idx + 1}`,
+              weight: Number(w),
+            })),
+          });
+        }
+
+        await fetchArenaFlags();
+
         const summaryItem: EventSummary = {
           ...created,
           projectsCount: 0,
@@ -278,12 +451,14 @@ export const AdminEventsPage: React.FC = () => {
         logTechnicalError(refreshErr, { operation: 'Re-sincronização de eventos após salvar' });
       }
     } catch (err: any) {
-      setErrorMessage(
+      const msg =
+        err?.message ||
         handleUserError(err, {
           operation: editingEvent?.id ? 'Atualização de Evento' : 'Criação de Evento',
           eventId: editingEvent?.id,
-        })
-      );
+        });
+      setModalFormError(msg);
+      setErrorMessage(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -504,12 +679,21 @@ export const AdminEventsPage: React.FC = () => {
                 </div>
 
                 {/* Metadados: Data e Contagem de Projetos */}
-                <div className="pt-2 border-t border-arena-border/40 flex items-center justify-between text-xs text-gray-400 font-mono">
-                  <div className="flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-arena-gold" />
-                    <span className="font-bold text-gray-200">
-                      {ev.projectsCount} {ev.projectsCount === 1 ? 'projeto' : 'projetos'}
-                    </span>
+                <div className="pt-2 border-t border-arena-border/40 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 font-mono">
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-arena-gold" />
+                      <span className="font-bold text-gray-200">
+                        {ev.projectsCount} {ev.projectsCount === 1 ? 'projeto' : 'projetos'}
+                      </span>
+                    </div>
+
+                    {ev.id && arenaFlagsMap[ev.id]?.useArenaVoice && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-bold bg-arena-red/15 text-arena-red border border-arena-red/30">
+                        <Armchair className="w-3 h-3" />
+                        <span>{arenaFlagsMap[ev.id].chairsCount} cadeiras</span>
+                      </span>
+                    )}
                   </div>
 
                   {ev.eventDate && (
@@ -540,7 +724,7 @@ export const AdminEventsPage: React.FC = () => {
       {/* Modal de Criação / Edição de Evento */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-arena-card border border-arena-border rounded-3xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto animate-fade-in">
+          <div className="w-full max-w-2xl bg-arena-card border border-arena-border rounded-3xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto animate-fade-in">
             {/* Header do Modal */}
             <div className="flex items-center justify-between border-b border-arena-border/60 pb-3 mb-5">
               <div className="flex items-center gap-2">
@@ -557,6 +741,13 @@ export const AdminEventsPage: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {modalFormError && (
+              <div className="mb-4 p-3 rounded-xl bg-arena-red/15 border border-arena-red/40 text-arena-red text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{modalFormError}</span>
+              </div>
+            )}
 
             <form onSubmit={handleSaveEvent} className="space-y-4">
               <div>
@@ -634,6 +825,34 @@ export const AdminEventsPage: React.FC = () => {
                 currentBannerUrl={formBannerUrl}
                 onBannerUploaded={(url) => setFormBannerUrl(url)}
                 onBannerRemoved={() => setFormBannerUrl('')}
+              />
+
+              {/* Configuração Arena Voice (Cadeiras + Peso Combinado) */}
+              <ArenaVoiceConfigPanel
+                useArenaVoice={formUseArenaVoice}
+                onUseArenaVoiceChange={setFormUseArenaVoice}
+                popularVoteWeight={formPopularWeight}
+                onPopularVoteWeightChange={setFormPopularWeight}
+                arenaVoiceWeight={formArenaWeight}
+                onArenaVoiceWeightChange={setFormArenaWeight}
+                chairsCount={formChairsCount}
+                onChairsCountChange={setFormChairsCount}
+                chairWeights={formChairWeights}
+                onChairWeightChange={(idx, val) => {
+                  setFormChairWeights((prev) => {
+                    const next = [...prev];
+                    next[idx] = val;
+                    return next;
+                  });
+                }}
+                isLocked={Boolean(editingEvent?.id && editArenaLocked)}
+                resultsPublished={Boolean(editingEvent?.id && editResultsPublished)}
+                allowControlledOverride={Boolean(editingEvent?.id)}
+                controlledOverrideEnabled={editControlledOverride}
+                onControlledOverrideToggle={setEditControlledOverride}
+                auditReason={editAuditReason}
+                onAuditReasonChange={setEditAuditReason}
+                disabled={isSubmitting}
               />
 
               <div className="pt-4 border-t border-arena-border/60 flex items-center justify-end gap-3">

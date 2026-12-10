@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { EventSettings, EventSettingsHistoryItem, Project } from '@/types';
 import { EventService } from '@/services/eventService';
 import { SettingsService } from '@/services/settingsService';
+import { ArenaVoiceService } from '@/services/arenaVoiceService';
 import { useAdminEvent } from '@/contexts/AdminEventContext';
-import { AdminActionButton } from '@/components/admin';
+import { AdminActionButton, ArenaVoiceConfigPanel, validateArenaVoiceFormValues } from '@/components/admin';
 import { formatCountdown } from '@/utils/approvalCalculator';
 import { handleUserError } from '@/utils/errorHandler';
 import {
@@ -41,6 +42,18 @@ export const AdminSettingsPage: React.FC = () => {
   const [popularWeight, setPopularWeight] = useState<number>(20);
   const [showRealtimeScreen, setShowRealtimeScreen] = useState<boolean>(true);
 
+  // Estados Arena Voice (Cadeiras)
+  const [useArenaVoice, setUseArenaVoice] = useState<boolean>(false);
+  const [arenaPopularWeightStr, setArenaPopularWeightStr] = useState<string>('60');
+  const [arenaWeightStr, setArenaWeightStr] = useState<string>('40');
+  const [chairsCount, setChairsCount] = useState<number>(3);
+  const [chairWeights, setChairWeights] = useState<string[]>(['10', '20', '30', '20', '20']);
+  const [isArenaLocked, setIsArenaLocked] = useState<boolean>(false);
+  const [isResultsPublished, setIsResultsPublished] = useState<boolean>(false);
+  const [controlledOverride, setControlledOverride] = useState<boolean>(false);
+  const [auditReason, setAuditReason] = useState<string>('');
+  const [initialArenaSnapshot, setInitialArenaSnapshot] = useState<string>('');
+
   // Estados de apoio
   const [initialSettings, setInitialSettings] = useState<EventSettings | null>(null);
   const [historyItems, setHistoryItems] = useState<EventSettingsHistoryItem[]>([]);
@@ -63,13 +76,46 @@ export const AdminSettingsPage: React.FC = () => {
         setErrorMessage(null);
 
         // 1.1 Configurações específicas do evento no Supabase
-        const settings = await SettingsService.getSettings(activeEventId);
+        const [settings, arenaCfg] = await Promise.all([
+          SettingsService.getSettings(activeEventId),
+          ArenaVoiceService.getConfig(activeEventId).catch(() => null),
+        ]);
         if (!isMounted) return;
 
         setInitialSettings(settings);
         setDefaultDuration(settings.defaultRoundDuration);
         setPopularWeight(settings.popularVoteWeight);
         setShowRealtimeScreen(settings.showRealtimeScreen);
+
+        if (arenaCfg) {
+          setUseArenaVoice(arenaCfg.useArenaVoice);
+          const popStr = String(arenaCfg.useArenaVoice ? arenaCfg.popularVoteWeight : 60);
+          const arenaStr = String(arenaCfg.useArenaVoice ? arenaCfg.arenaVoiceWeight : 40);
+          const cnt = arenaCfg.useArenaVoice && arenaCfg.chairsCount > 0 ? arenaCfg.chairsCount : 3;
+          const weights = ['10', '15', '20', '25', '30'];
+          arenaCfg.chairs.forEach((c) => {
+            if (c.chairNumber >= 1 && c.chairNumber <= 5) {
+              weights[c.chairNumber - 1] = String(c.weight);
+            }
+          });
+          setArenaPopularWeightStr(popStr);
+          setArenaWeightStr(arenaStr);
+          setChairsCount(cnt);
+          setChairWeights(weights);
+          setIsArenaLocked(arenaCfg.isLocked);
+          setIsResultsPublished(arenaCfg.resultsPublished);
+          setControlledOverride(false);
+          setAuditReason('');
+          setInitialArenaSnapshot(
+            JSON.stringify({
+              useArenaVoice: arenaCfg.useArenaVoice,
+              pop: arenaCfg.useArenaVoice ? popStr : String(settings.popularVoteWeight),
+              arena: arenaStr,
+              cnt,
+              weights: weights.slice(0, cnt),
+            })
+          );
+        }
 
         // 1.2 Histórico auditável
         const history = await SettingsService.getHistory(activeEventId);
@@ -159,10 +205,71 @@ export const AdminSettingsPage: React.FC = () => {
       );
       await Promise.all(updatePromises);
 
-      // 4.3 Persiste configurações individuais do evento no Supabase via SettingsService
+      const currentArenaSnapshot = JSON.stringify({
+        useArenaVoice,
+        pop: useArenaVoice ? arenaPopularWeightStr : String(popularWeight),
+        arena: arenaWeightStr,
+        cnt: chairsCount,
+        weights: chairWeights.slice(0, chairsCount),
+      });
+      const arenaChanged = Boolean(initialArenaSnapshot && currentArenaSnapshot !== initialArenaSnapshot);
+
+      if (useArenaVoice || arenaChanged) {
+        const validationErr = validateArenaVoiceFormValues({
+          useArenaVoice,
+          popularVoteWeight: arenaPopularWeightStr,
+          arenaVoiceWeight: arenaWeightStr,
+          chairsCount,
+          chairWeights,
+        });
+        if (validationErr) {
+          setErrorMessage(validationErr);
+          setIsSaving(false);
+          return;
+        }
+        if (isArenaLocked && arenaChanged) {
+          if (!controlledOverride) {
+            setErrorMessage(
+              'Existem votos ou marcações de cadeiras neste evento. Habilite a Operação Administrativa Controlada para alterar os pesos ou cadeiras.'
+            );
+            setIsSaving(false);
+            return;
+          }
+          if (!auditReason.trim()) {
+            setErrorMessage('Informe o motivo da alteração controlada para registro de auditoria.');
+            setIsSaving(false);
+            return;
+          }
+        }
+      }
+
+      // 4.3 Atualiza configuração do Arena Voice antes de atualizar settings gerais (mantendo soma = 100%)
+      if (useArenaVoice || arenaChanged) {
+        await ArenaVoiceService.configureEvent({
+          eventId: activeEventId,
+          useArenaVoice,
+          popularVoteWeight: useArenaVoice ? Number(arenaPopularWeightStr) : popularWeight,
+          arenaVoiceWeight: useArenaVoice ? Number(arenaWeightStr) : 0,
+          chairs: useArenaVoice
+            ? chairWeights.slice(0, chairsCount).map((w, idx) => ({
+                chairNumber: idx + 1,
+                label: `Cadeira ${idx + 1}`,
+                weight: Number(w),
+              }))
+            : [],
+          forceRecalculate: controlledOverride,
+          auditReason,
+        });
+        await refreshCurrentEvent();
+        setInitialArenaSnapshot(currentArenaSnapshot);
+        setControlledOverride(false);
+        setAuditReason('');
+      }
+
+      // 4.4 Persiste configurações gerais do evento no Supabase via SettingsService
       const updated = await SettingsService.updateSettings(activeEventId, {
         defaultRoundDuration: defaultDuration,
-        popularVoteWeight: popularWeight,
+        popularVoteWeight: useArenaVoice ? Number(arenaPopularWeightStr) : popularWeight,
         showRealtimeScreen: showRealtimeScreen,
       });
 
@@ -176,7 +283,18 @@ export const AdminSettingsPage: React.FC = () => {
       setShowWeightConfirm(false);
       setTimeout(() => setSaveSuccess(false), 4000);
     } catch (err: any) {
-      setErrorMessage(handleUserError(err, { operation: 'Salvar Configurações', eventId: activeEventId }));
+      const rawMsg = err?.message || '';
+      if (
+        rawMsg.includes('Configuração bloqueada') ||
+        rawMsg.includes('100%') ||
+        rawMsg.includes('Cadeira') ||
+        rawMsg.includes('Arena Voice') ||
+        rawMsg.includes('publicados')
+      ) {
+        setErrorMessage(rawMsg);
+      } else {
+        setErrorMessage(handleUserError(err, { operation: 'Salvar Configurações', eventId: activeEventId }));
+      }
     } finally {
       setIsSaving(false);
     }
@@ -185,8 +303,8 @@ export const AdminSettingsPage: React.FC = () => {
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Se o peso do voto popular foi alterado, solicita confirmação para alertar sobre impacto
-    if (initialSettings && initialSettings.popularVoteWeight !== popularWeight) {
+    // Se o peso do voto popular foi alterado (modo clássico sem Arena Voice), solicita confirmação
+    if (!useArenaVoice && initialSettings && initialSettings.popularVoteWeight !== popularWeight) {
       setShowWeightConfirm(true);
       return;
     }
@@ -415,7 +533,36 @@ export const AdminSettingsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 3. Configuração do Peso do Voto Popular */}
+        {/* 3. Integração Arena Voice (Cadeiras) + Peso do Voto Popular */}
+        <ArenaVoiceConfigPanel
+          useArenaVoice={useArenaVoice}
+          onUseArenaVoiceChange={setUseArenaVoice}
+          popularVoteWeight={arenaPopularWeightStr}
+          onPopularVoteWeightChange={setArenaPopularWeightStr}
+          arenaVoiceWeight={arenaWeightStr}
+          onArenaVoiceWeightChange={setArenaWeightStr}
+          chairsCount={chairsCount}
+          onChairsCountChange={setChairsCount}
+          chairWeights={chairWeights}
+          onChairWeightChange={(idx, val) => {
+            setChairWeights((prev) => {
+              const next = [...prev];
+              next[idx] = val;
+              return next;
+            });
+          }}
+          isLocked={isArenaLocked}
+          resultsPublished={isResultsPublished}
+          allowControlledOverride={isEventAdmin}
+          controlledOverrideEnabled={controlledOverride}
+          onControlledOverrideToggle={setControlledOverride}
+          auditReason={auditReason}
+          onAuditReasonChange={setAuditReason}
+          disabled={!isEventAdmin || isSaving}
+        />
+
+        {/* 3B. Configuração Clássica do Peso do Voto Popular (quando somente Voto Popular) */}
+        {!useArenaVoice && (
         <div className="bg-arena-card border border-arena-border rounded-2xl p-5 sm:p-6 space-y-5 shadow-lg">
           <div className="flex items-center justify-between border-b border-arena-border/60 pb-3">
             <div className="flex items-center gap-2.5 text-base font-black text-white">
@@ -524,6 +671,7 @@ export const AdminSettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
+        )}
 
         {/* 4. Ordem Oficial de Apresentação dos Projetos */}
         <div className="bg-arena-card border border-arena-border rounded-2xl p-5 sm:p-6 space-y-4 shadow-lg">
@@ -632,6 +780,8 @@ export const AdminSettingsPage: React.FC = () => {
                           ? 'Duração da Rodada'
                           : item.settingKey === 'popular_vote_weight'
                           ? 'Peso do Voto Popular'
+                          : item.settingKey === 'arena_voice_config'
+                          ? 'Configuração Arena Voice'
                           : item.settingKey}
                       </td>
                       <td className="py-2.5 px-3 text-gray-400">

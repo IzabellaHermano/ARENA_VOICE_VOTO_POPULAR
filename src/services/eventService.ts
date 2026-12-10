@@ -222,6 +222,20 @@ export function mapResultRow(row: any): ResultDocument {
     }
   }
 
+  let chairsBreakdown: any[] = [];
+  if (Array.isArray(row.chairs_breakdown)) {
+    chairsBreakdown = row.chairs_breakdown;
+  } else if (typeof row.chairs_breakdown === 'string') {
+    try {
+      const parsed = JSON.parse(row.chairs_breakdown);
+      if (Array.isArray(parsed)) {
+        chairsBreakdown = parsed;
+      }
+    } catch {
+      chairsBreakdown = [];
+    }
+  }
+
   return {
     id: row.id,
     eventId: row.event_id,
@@ -238,6 +252,15 @@ export function mapResultRow(row: any): ResultDocument {
     popularPoints: row.popular_points !== null ? Number(row.popular_points) : null,
     popularVoteWeight: row.popular_vote_weight !== undefined && row.popular_vote_weight !== null ? Number(row.popular_vote_weight) : 20.0,
     questionsMetrics,
+    arenaVoiceTurnedCount: row.arena_voice_turned_count !== undefined && row.arena_voice_turned_count !== null ? Number(row.arena_voice_turned_count) : 0,
+    arenaVoiceTurnedWeight: row.arena_voice_turned_weight !== undefined && row.arena_voice_turned_weight !== null ? Number(row.arena_voice_turned_weight) : 0,
+    arenaVoiceTotalWeight: row.arena_voice_total_weight !== undefined && row.arena_voice_total_weight !== null ? Number(row.arena_voice_total_weight) : 0,
+    arenaVoicePercentage: row.arena_voice_percentage !== undefined && row.arena_voice_percentage !== null ? Number(row.arena_voice_percentage) : 0,
+    arenaVoicePoints: row.arena_voice_points !== undefined && row.arena_voice_points !== null ? Number(row.arena_voice_points) : 0,
+    arenaVoiceWeight: row.arena_voice_weight !== undefined && row.arena_voice_weight !== null ? Number(row.arena_voice_weight) : 0,
+    finalScore: row.final_score !== undefined && row.final_score !== null ? Number(row.final_score) : null,
+    chairsBreakdown,
+    hasChairRecord: Boolean(row.has_chair_record ?? (chairsBreakdown.length > 0 && row.final_score !== null)),
     updatedAt: { seconds: Math.floor(new Date(row.updated_at || Date.now()).getTime() / 1000), nanoseconds: 0 } as any,
   };
 }
@@ -655,8 +678,27 @@ export const EventService = {
         votesCount = resultsRes.data.reduce((acc: number, r: any) => acc + Number(r.total_votes || 0), 0);
       }
 
-      // Regra de proteção histórica: qualquer voto, rodada ou resultado caracteriza histórico permanente
-      const hasHistory = roundsCount > 0 || votesCount > 0 || resultsCount > 0 || eventId === 'arena-voice-2026';
+      // Verifica também se existem registros de cadeiras do Arena Voice vinculados
+      let chairEvaluationsCount = 0;
+      try {
+        const chairRes = await supabase
+          .from('project_chair_evaluations')
+          .select('id', { count: 'exact', head: true })
+          .eq('event_id', eventId);
+        if (!chairRes.error) {
+          chairEvaluationsCount = chairRes.count || 0;
+        }
+      } catch {
+        chairEvaluationsCount = 0;
+      }
+
+      // Regra de proteção histórica: qualquer voto, rodada, resultado ou marcação de cadeira caracteriza histórico permanente
+      const hasHistory =
+        roundsCount > 0 ||
+        votesCount > 0 ||
+        resultsCount > 0 ||
+        chairEvaluationsCount > 0 ||
+        eventId === 'arena-voice-2026';
 
       let summary = '';
       if (eventId === 'arena-voice-2026') {
@@ -1831,7 +1873,21 @@ export const EventService = {
       const roundsCount = roundsRes.count || 0;
       const votesCount = Number(resultsRes.data?.total_votes || 0);
       const resultsCount = resultsRes.data ? 1 : 0;
-      const hasHistory = roundsCount > 0 || votesCount > 0;
+
+      let chairEvalCount = 0;
+      try {
+        const chairRes = await supabase
+          .from('project_chair_evaluations')
+          .select('id', { count: 'exact', head: true })
+          .eq('project_id', projectId);
+        if (!chairRes.error) {
+          chairEvalCount = chairRes.count || 0;
+        }
+      } catch {
+        chairEvalCount = 0;
+      }
+
+      const hasHistory = roundsCount > 0 || votesCount > 0 || chairEvalCount > 0;
 
       return {
         hasHistory,
